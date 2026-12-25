@@ -1,0 +1,31 @@
+name: Veröffentlichen
+# Jeder Push auf main wird getestet, gebaut und als Version bereitgestellt.
+# Die CCU3 holt sie sich innerhalb von 10 Minuten.
+on:
+  push:
+    branches: [main]
+permissions:
+  contents: write
+concurrency:
+  group: veroeffentlichen
+jobs:
+  bauen:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      VERSION: v1.0.${{ github.run_number }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.26.x"
+          cache: false
+      - run: go vet -tags simulation . && go test -tags simulation .
+      - run: ./bauen.sh "$VERSION"
+      - name: Version bereitstellen
+        run: |
+          # Erst als Entwurf mit allen Dateien, dann sichtbar machen:
+          # so sieht die CCU3 nie eine halbe Version.
+          gh release create "$VERSION" --draft --target "$GITHUB_SHA" --title "$VERSION" \
+            --notes "$(git log -1 --pretty=%B)" dist/heim-linux-arm64 dist/heim-linux-arm64.sha256 dist/heim-addon.tar.gz
+          gh release edit "$VERSION" --draft=false --latest

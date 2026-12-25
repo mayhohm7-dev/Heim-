@@ -1,0 +1,48 @@
+#!/bin/sh
+# rc.d-Skript der CCU für die Zusatzsoftware Heim
+B=/usr/local/addons/heim
+WEB=/usr/local/etc/config/lighttpd/heim.conf
+PID=/var/run/heim.pid
+
+start() {
+  if [ -f "$PID" ] && kill -0 "$(cat $PID)" 2>/dev/null; then return; fi
+  if ! cmp -s "$B/lighttpd.conf" "$WEB"; then
+    mkdir -p "$(dirname $WEB)"
+    cp "$B/lighttpd.conf" "$WEB"
+    /etc/init.d/S50lighttpd reload >/dev/null 2>&1
+  fi
+  start-stop-daemon -S -q -b -m -p "$PID" --exec /bin/sh -- "$B/start.sh" "$B"
+}
+
+stop() {
+  [ -f "$PID" ] || return
+  P=$(cat "$PID")
+  kill "$P" 2>/dev/null
+  i=0
+  while kill -0 "$P" 2>/dev/null && [ $i -lt 15 ]; do sleep 1; i=$((i + 1)); done
+  kill -9 "$P" 2>/dev/null
+  rm -f "$PID"
+}
+
+case "$1" in
+  ""|start) start ;;
+  stop) stop ;;
+  restart) stop; start ;;
+  init) ;;
+  info)
+    echo "Info: <b>Heim</b><br>Heizung und offene Automationen"
+    echo "Name: Heim"
+    echo "Version: $(cat $B/aktuell 2>/dev/null)"
+    echo "Operations: uninstall restart"
+    echo "Config-Url: /addons/heim/"
+    ;;
+  uninstall)
+    stop
+    # Thermostate regeln danach wieder nach ihrem eigenen Programm
+    "$B/versionen/$(cat $B/aktuell)/heim" -freigeben -daten "$B/daten" >/dev/null 2>&1
+    rm -rf "$B" "$WEB" /usr/local/etc/config/rc.d/heim
+    /etc/init.d/S50lighttpd reload >/dev/null 2>&1
+    ;;
+  *) echo "Aufruf: heim {start|stop|restart|info|uninstall}"; exit 1 ;;
+esac
+exit 0

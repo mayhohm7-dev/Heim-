@@ -1,0 +1,20 @@
+#!/bin/sh
+# Installation über „Zusatzsoftware“ der CCU. Einstellungen bleiben erhalten.
+B=/usr/local/addons/heim
+RC=/usr/local/etc/config/rc.d
+case "$1" in HM-RASPBERRYMATIC|CCU3) ;; *) exit 13 ;; esac
+[ "$(uname -m)" = aarch64 ] || exit 13
+
+V=$(cat VERSION)
+sha256sum -c heim.sha256 >/dev/null 2>&1 || exit 1
+[ -x "$RC/heim" ] && "$RC/heim" stop
+mkdir -p "$B/versionen/$V" "$B/daten" "$RC" || exit 1
+cp -f heim.bin "$B/versionen/$V/heim" && chmod 755 "$B/versionen/$V/heim" || exit 1
+"$B/versionen/$V/heim" -version >/dev/null 2>&1 || exit 13
+cp -f start.sh lighttpd.conf "$B/" && chmod 755 "$B/start.sh"
+cp -f rc.d/heim "$RC/heim" && chmod 755 "$RC/heim"
+rm -f "$B/probe" "$B/gesperrt" "$B/.stopp"
+echo "$V" >"$B/aktuell"
+sync
+"$RC/heim" start
+exit 0

@@ -1,0 +1,459 @@
+package main
+
+// Automationen in JavaScript. Jede Datei läuft für sich; ein Fehler hält nur
+// diese eine an.
+
+import (
+	"embed"
+	"errors"
+	"fmt"
+	"io"
+	"log"
+	"net/http"
+	"os"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/dop251/goja"
+)
+
+//go:embed automationen/*.js
+var mitgeliefert embed.FS
+
+const skriptLaufzeit = 2 * time.Second
+
+type Skript struct {
+	Name     string
+	Inhalt   string
+	Geliefer bool // kommt aus dem Repo
+	mu       sync.Mutex
+	vm       *goja.Runtime
+	auftrag  chan func() error
+	ende     chan struct{}
+	horcher  []horcher
+	uhren    []uhr
+	fehler   string
+	log      []string
+	befehle  []time.Time
+}
+type horcher struct {
+	kanal, dp string
+	name      string
+	fn        goja.Callable
+}
+type uhr struct {
+	min     int
+	tage    [7]bool
+	fn      goja.Callable
+	zuletzt string
+}
+
+type Skripte struct {
+	mu   sync.Mutex
+	z    *Zentrale
+	alle map[string]*Skript
+}
+
+var skriptName = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,40}$`)
+
+func (s *Skripte) verz() string { return filepath.Join(s.z.verz, "automationen") }
+
+func (s *Skripte) lesen() map[string]*Skript {
+	m := map[string]*Skript{}
+	ein, _ := mitgeliefert.ReadDir("automationen")
+	for _, e := range ein {
+		b, _ := mitgeliefert.ReadFile("automationen/" + e.Name())
+		n := strings.TrimSuffix(e.Name(), ".js")
+		m[n] = &Skript{Name: n, Inhalt: string(b), Geliefer: true}
+	}
+	eigene, _ := filepath.Glob(filepath.Join(s.verz(), "*.js"))
+	for _, d := range eigene {
+		if b, err := os.ReadFile(d); err == nil {
+			n := strings.TrimSuffix(filepath.Base(d), ".js")
+			m[n] = &Skript{Name: n, Inhalt: string(b)} // eigene Fassung geht vor
+		}
+	}
+	return m
+}
+
+func (s *Skripte) neuStarten() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, k := range s.alle {
+		k.stopp()
+	}
+	s.alle = s.lesen()
+	s.z.mu.Lock()
+	aus := map[string]bool{}
+	for n, sk := range s.alle {
+		a, gesetzt := s.z.k.SkriptAus[n]
+		aus[n] = a || (!gesetzt && sk.Geliefer) // Beispiele starten ausgeschaltet
+	}
+	s.z.mu.Unlock()
+	for n, k := range s.alle {
+		if !aus[n] {
+			k.start(s.z)
+		}
+	}
+}
+
+func (s *Skripte) liste() []*Skript {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	l := []*Skript{}
+	for _, k := range s.alle {
+		l = append(l, k)
+	}
+	sort.Slice(l, func(i, j int) bool { return l[i].Name < l[j].Name })
+	return l
+}
+
+func (s *Skripte) ereignis(e Ereignis) {
+	for _, k := range s.liste() {
+		k.mu.Lock()
+		hs := append([]horcher(nil), k.horcher...)
+		k.mu.Unlock()
+		for _, h := range hs {
+			if h.dp != e.DP {
+				continue
+			}
+			kanal := h.kanal
+			if kanal == "" {
+				kanal = s.z.finde(h.name, h.dp)
+			}
+			if kanal != e.Kanal {
+				continue
+			}
+			k.gib(func() error {
+				_, err := h.fn(goja.Undefined(), k.vm.ToValue(e.Wert), k.vm.ToValue(e.Alt))
+				return err
+			})
+		}
+	}
+}
+
+func (z *Zentrale) finde(name, dp string) string {
+	z.mu.Lock()
+	n := map[string]string{}
+	for a, b := range z.k.Namen {
+		n[a] = b
+	}
+	z.mu.Unlock()
+	return z.ccu.finde(name, dp, n)
+}
+
+func (s *Skripte) uhrLauf() {
+	for {
+		time.Sleep(5 * time.Second)
+		s.z.mu.Lock()
+		t := s.z.jetzt().In(s.z.k.zone())
+		s.z.mu.Unlock()
+		stempel := t.Format("2006-01-02 15:04")
+		for _, k := range s.liste() {
+			k.mu.Lock()
+			for i := range k.uhren {
+				u := &k.uhren[i]
+				if u.min == t.Hour()*60+t.Minute() && u.tage[(int(t.Weekday())+6)%7] && u.zuletzt != stempel {
+					u.zuletzt = stempel
+					fn := u.fn
+					go k.gib(func() error { _, err := fn(goja.Undefined()); return err })
+				}
+			}
+			k.mu.Unlock()
+		}
+	}
+}
+
+func (k *Skript) notiz(t string) {
+	k.mu.Lock()
+	k.log = append(k.log, time.Now().Format("15:04:05 ")+t)
+	if len(k.log) > 50 {
+		k.log = k.log[len(k.log)-50:]
+	}
+	k.mu.Unlock()
+}
+
+func (k *Skript) gib(f func() error) {
+	if k.auftrag == nil {
+		return
+	}
+	select {
+	case k.auftrag <- f:
+	case <-k.ende:
+	default:
+		k.notiz("überlastet, ein Ereignis ausgelassen")
+	}
+}
+
+func (k *Skript) stopp() {
+	if k.ende != nil {
+		close(k.ende)
+		k.vm.Interrupt("angehalten")
+	}
+}
+
+func (k *Skript) ausfuehren(f func() error) (ok bool) {
+	k.vm.ClearInterrupt()
+	t := time.AfterFunc(skriptLaufzeit, func() { k.vm.Interrupt("läuft länger als 2 Sekunden, abgebrochen") })
+	defer t.Stop()
+	defer func() {
+		if r := recover(); r != nil {
+			k.fehlerMelden(fmt.Errorf("%v", r))
+			ok = false
+		}
+	}()
+	if err := f(); err != nil {
+		k.fehlerMelden(err)
+		return false
+	}
+	return true
+}
+
+func (k *Skript) fehlerMelden(err error) {
+	t := err.Error()
+	var ex *goja.Exception
+	if errors.As(err, &ex) {
+		t = ex.String()
+	}
+	k.mu.Lock()
+	k.fehler = strings.TrimSpace(t)
+	k.mu.Unlock()
+	k.notiz("Fehler: " + t)
+	log.Printf("Automation %s: %s", k.Name, t)
+}
+
+func tageLesen(s string) (t [7]bool, err error) {
+	namen := []string{"mo", "di", "mi", "do", "fr", "sa", "so"}
+	idx := func(n string) int {
+		for i, x := range namen {
+			if x == strings.TrimSpace(n) {
+				return i
+			}
+		}
+		return -1
+	}
+	if strings.TrimSpace(s) == "" {
+		return [7]bool{true, true, true, true, true, true, true}, nil
+	}
+	for _, teil := range strings.Split(strings.ToLower(s), ",") {
+		a, b, bereich := strings.Cut(teil, "-")
+		i, j := idx(a), idx(a)
+		if bereich {
+			j = idx(b)
+		}
+		if i < 0 || j < 0 {
+			return t, fmt.Errorf("Tage nicht erkannt: %q (Beispiel: mo-fr)", s)
+		}
+		for ; ; i = (i + 1) % 7 {
+			t[i] = true
+			if i == j {
+				break
+			}
+		}
+	}
+	return t, nil
+}
+
+func (k *Skript) start(z *Zentrale) {
+	vm := goja.New()
+	k.vm, k.auftrag, k.ende = vm, make(chan func() error, 64), make(chan struct{})
+	wirf := func(f string, a ...any) { panic(vm.NewGoError(fmt.Errorf(f, a...))) }
+	fn := func(v goja.Value) goja.Callable {
+		c, ok := goja.AssertFunction(v)
+		if !ok {
+			wirf("hier wird eine Funktion erwartet")
+		}
+		return c
+	}
+	kanal := func(name, dp string) string {
+		a := z.finde(name, dp)
+		if a == "" {
+			wirf("Gerät „%s“ nicht gefunden", name)
+		}
+		return a
+	}
+	// Schutz vor Endlosschleifen: der Funk darf nur 1 % der Zeit senden.
+	bremse := func() {
+		k.mu.Lock()
+		defer k.mu.Unlock()
+		grenze := time.Now().Add(-time.Minute)
+		b := k.befehle[:0]
+		for _, t := range k.befehle {
+			if t.After(grenze) {
+				b = append(b, t)
+			}
+		}
+		k.befehle = append(b, time.Now())
+		if len(k.befehle) > 10 {
+			panic(vm.NewGoError(errors.New("mehr als 10 Befehle pro Minute, zum Schutz des Funks gestoppt")))
+		}
+	}
+	vm.Set("wenn", func(name, dp string, f goja.Value) {
+		h := horcher{name: name, dp: dp, fn: fn(f)}
+		k.mu.Lock()
+		k.horcher = append(k.horcher, h)
+		k.mu.Unlock()
+	})
+	vm.Set("um", func(zeit string, f goja.Value, tage goja.Value) {
+		if !uhrzeitMuster.MatchString(zeit) {
+			wirf("Uhrzeit nicht erkannt: %s (Beispiel: 06:30)", zeit)
+		}
+		ts := ""
+		if tage != nil && !goja.IsUndefined(tage) {
+			ts = tage.String()
+		}
+		t, err := tageLesen(ts)
+		if err != nil {
+			wirf("%v", err)
+		}
+		u := uhr{min: minuten(zeit), tage: t, fn: fn(f)}
+		k.mu.Lock()
+		k.uhren = append(k.uhren, u)
+		k.mu.Unlock()
+	})
+	vm.Set("alle", func(min float64, f goja.Value) {
+		c := fn(f)
+		if !(min >= 0.1) {
+			wirf("kürzester Abstand ist 0.1 Minuten")
+		}
+		go func() {
+			t := time.NewTicker(time.Duration(min * float64(time.Minute)))
+			defer t.Stop()
+			for {
+				select {
+				case <-t.C:
+					k.gib(func() error { _, err := c(goja.Undefined()); return err })
+				case <-k.ende:
+					return
+				}
+			}
+		}()
+	})
+	vm.Set("nach", func(sek float64, f goja.Value) {
+		c := fn(f)
+		go func() {
+			select {
+			case <-time.After(time.Duration(sek * float64(time.Second))):
+				k.gib(func() error { _, err := c(goja.Undefined()); return err })
+			case <-k.ende:
+			}
+		}()
+	})
+	vm.Set("wert", func(name, dp string) any {
+		a := kanal(name, dp)
+		z.ccu.mu.RLock()
+		defer z.ccu.mu.RUnlock()
+		return z.ccu.kanaele[a].Werte[dp]
+	})
+	vm.Set("setze", func(name, dp string, w goja.Value) {
+		a := kanal(name, dp)
+		bremse()
+		v := w.Export()
+		go func() {
+			if err := z.ccu.setze(a, dp, v); err != nil {
+				k.fehlerMelden(err)
+			}
+		}()
+	})
+	vm.Set("raum", func(name string) map[string]any {
+		z.mu.Lock()
+		defer z.mu.Unlock()
+		for i := range z.k.Raeume {
+			r := z.k.Raeume[i]
+			if !strings.EqualFold(r.Name, name) {
+				continue
+			}
+			m := z.messwerte(&r)
+			erg := map[string]any{"name": r.Name, "ist": nil, "soll": nil, "ventil": nil, "feuchte": nil, "fensterOffen": false}
+			for n, p := range map[string]*float64{"ist": m.Ist, "soll": m.Soll, "ventil": m.Ventil, "feuchte": m.Feuchte} {
+				if p != nil {
+					erg[n] = *p
+				}
+			}
+			if st := z.raum[r.ID]; st != nil {
+				erg["fensterOffen"] = !st.fensterSeit.IsZero()
+			}
+			erg["setze"] = func(temp float64, min int) {
+				bremse()
+				if err := z.setzeHand(r.ID, temp, min, "Automation "+k.Name); err != nil {
+					wirf("%v", err)
+				}
+			}
+			erg["zeitplan"] = func() { z.handLoeschen(r.ID) }
+			return erg
+		}
+		panic(vm.NewGoError(fmt.Errorf("Raum „%s“ nicht gefunden", name)))
+	})
+	vm.Set("abwesend", func(v goja.Value) bool {
+		z.mu.Lock()
+		defer z.mu.Unlock()
+		if v != nil && !goja.IsUndefined(v) && z.k.Weg != v.ToBoolean() {
+			z.k.Weg = v.ToBoolean()
+			z.speichern()
+			z.anstossen()
+		}
+		return z.k.Weg
+	})
+	vm.Set("melde", func(t string) {
+		bremse()
+		k.notiz("Meldung: " + t)
+		z.mu.Lock()
+		u := z.k.MeldeURL
+		z.mu.Unlock()
+		go z.melde(u, t)
+	})
+	vm.Set("log", func(a ...goja.Value) {
+		t := []string{}
+		for _, v := range a {
+			t = append(t, v.String())
+		}
+		k.notiz(strings.Join(t, " "))
+	})
+	vm.Set("hole", func(url string, f goja.Value) {
+		c := fn(f)
+		go func() {
+			t := ""
+			resp, err := (&http.Client{Timeout: 15 * time.Second}).Get(url)
+			if err == nil {
+				var b []byte
+				b, err = io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+				resp.Body.Close()
+				t = string(b)
+			}
+			if err != nil {
+				k.notiz("hole: " + err.Error())
+			}
+			k.gib(func() error {
+				if err != nil {
+					_, e := c(goja.Undefined(), goja.Null())
+					return e
+				}
+				_, e := c(goja.Undefined(), vm.ToValue(t))
+				return e
+			})
+		}()
+	})
+	go func() {
+		k.ausfuehren(func() error { _, err := vm.RunScript(k.Name+".js", k.Inhalt); return err })
+		for {
+			select {
+			case <-k.ende:
+				return
+			case f := <-k.auftrag:
+				k.ausfuehren(f)
+			}
+		}
+	}()
+}
+
+func (z *Zentrale) handLoeschen(id string) {
+	z.mu.Lock()
+	delete(z.hand, id)
+	z.handSpeichern()
+	z.mu.Unlock()
+	z.anstossen()
+}
