@@ -19,7 +19,7 @@ import (
 
 var version = "entwicklung" // setzt der Build
 
-const standardRepo = "mayhohm7-dev/heim"
+const standardRepo = "mayhohm7-dev/Heim-"
 
 // Logbuch behält die letzten Zeilen für die Oberfläche.
 type Logbuch struct {
