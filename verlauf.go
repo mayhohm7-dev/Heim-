@@ -109,6 +109,9 @@ func (v *Verlauf) lesen(raum string, stunden int) []Punkt {
 	ab := time.Now().Add(-time.Duration(stunden) * time.Hour)
 	erg := []Punkt{}
 	nimm := func(p Punkt) {
+		if p.I != nil && *p.I == 0 { // Version 1.0.2 schrieb Nullen für Geräte ohne Verbindung
+			return
+		}
 		if p.R == raum && p.Z >= ab.Unix() {
 			p.R = ""
 			erg = append(erg, p)
@@ -155,7 +158,7 @@ func (z *Zentrale) messwerte(r *Raum) (m Messwerte) {
 	var wand bool
 	for _, a := range r.Thermostate {
 		k := z.ccu.kanaele[a]
-		if k == nil {
+		if k == nil || z.ccu.unerreichbar(k) { // alte oder leere Werte nicht als Messung ausgeben
 			continue
 		}
 		if t, ok := zahl(k.Werte["ACTUAL_TEMPERATURE"]); ok {

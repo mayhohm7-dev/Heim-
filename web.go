@@ -288,6 +288,7 @@ type raumAnsicht struct {
 	Hand       bool      `json:"hand"`
 	FensterAuf bool      `json:"fensterAuf"`
 	Unterwegs  bool      `json:"unterwegs"`
+	Stumm      bool      `json:"stumm"` // kein Thermostat des Raums ist erreichbar
 }
 
 func (w *Web) heizung(get getF, post postF) {
@@ -303,6 +304,14 @@ func (w *Web) heizung(get getF, post postF) {
 			if st := z.raum[r.ID]; st != nil {
 				v.Ziel, v.Grund, v.Bis, v.FensterAuf = st.ziel, st.grund, st.bis, !st.fensterSeit.IsZero()
 			}
+			z.ccu.mu.RLock()
+			v.Stumm = len(r.Thermostate) > 0
+			for _, a := range r.Thermostate {
+				if t := z.ccu.kanaele[a]; t != nil && !z.ccu.unerreichbar(t) {
+					v.Stumm = false
+				}
+			}
+			z.ccu.mu.RUnlock()
 			v.Unterwegs = r.Aktiv && m.Soll != nil && !gleich(*m.Soll, v.Ziel)
 			rs = append(rs, v)
 		}

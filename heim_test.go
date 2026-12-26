@@ -386,3 +386,23 @@ func TestRaumnameOhneZuordnung(t *testing.T) {
 		t.Errorf("Raum Bad fehlt: %+v", a.z.k.Raeume)
 	}
 }
+
+func TestUnerreichbar(t *testing.T) {
+	a := bauen(t)
+	a.takt()
+	a.b.melde("MEQ0000001:0", "UNREACH", true)
+	r := a.raum("Bad")
+	if m := a.z.messwerte(r); m.Ist != nil || m.Soll != nil || m.Ventil != nil {
+		t.Error("Werte trotz fehlender Verbindung", m)
+	}
+	a.b.melde("MEQ0000001:0", "UNREACH", false)
+	if m := a.z.messwerte(r); m.Ist == nil || *m.Ist != 18.6 {
+		t.Error("Wert fehlt nach der Rückkehr", m)
+	}
+	v := neuerVerlauf(t.TempDir())
+	null, warm := 0.0, 20.0
+	v.puffer = []Punkt{{Z: time.Now().Unix(), R: r.ID, I: &null}, {Z: time.Now().Unix(), R: r.ID, I: &warm}}
+	if p := v.lesen(r.ID, 24); len(p) != 1 || *p[0].I != 20 {
+		t.Error("Nullwert im Verlauf", p)
+	}
+}

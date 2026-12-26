@@ -60,6 +60,16 @@ func (k *Kanal) offen() bool {
 	return false
 }
 
+// unerreichbar: meldet der Wartungskanal eine gestörte Verbindung? c.mu wird gehalten.
+func (c *CCU) unerreichbar(k *Kanal) bool {
+	w := c.kanaele[k.Geraet+":0"]
+	if w == nil {
+		return false
+	}
+	b, _ := w.Werte["UNREACH"].(bool)
+	return b
+}
+
 func zahl(v any) (float64, bool) {
 	switch x := v.(type) {
 	case float64:
@@ -366,6 +376,9 @@ func (c *CCU) fehlendeWerte(d *Dienst) {
 		v, err := rpcAufruf(d.URL, "getValue", f.kanal, f.dp)
 		if err != nil {
 			continue
+		}
+		if t, ok := zahl(v); ok && t == 0 && f.dp == "ACTUAL_TEMPERATURE" {
+			continue // Platzhalter des Funkdienstes, das Gerät hat noch nichts gemeldet
 		}
 		c.mu.Lock()
 		if k := c.kanaele[f.kanal]; k != nil {

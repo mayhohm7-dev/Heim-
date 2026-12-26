@@ -78,6 +78,7 @@ const jetztMin=()=>min(Z.jetzt.slice(11,16)),heute=()=>(new Date(Z.jetzt.slice(0
 function bisText(b){if(!b||b.startsWith('0001'))return'';const d=new Date(b),h=new Date();const u=d.toLocaleTimeString('de-DE',{hour:'2-digit',minute:'2-digit'});
   return' bis '+(d.toDateString()==h.toDateString()?u:d.toLocaleDateString('de-DE',{weekday:'short',day:'numeric',month:'numeric'})+' '+u)+' Uhr'}
 function lage(r){if(!r.thermostate.length)return'Kein Thermostat zugeordnet';
+  if(r.stumm)return'Thermostat nicht erreichbar'+(r.aktiv?`, vorgesehen ${grad(r.ziel)} °C`:'')+(r.fensterAuf?', Fenster offen':'');
   if(!r.aktiv)return`Thermostat regelt selbst, Soll ${grad(r.soll)} °C`+(r.fensterAuf?', Fenster offen':'');
   return`Soll ${grad(r.ziel)} °C, ${esc(r.grund)}${bisText(r.bis)}`+(r.unterwegs?', wird übertragen':'')}
 
@@ -127,7 +128,7 @@ async function raum(id,da){Z=await api('zustand');const G=await api('geraete');i
   <label class="feld"><span>Warnen, wenn das Fenster länger offen ist als (Minuten, 0 = nie)</span><input type="number" id="fm" min="0" max="1440" value="${r.fensterWarnenMin}"></label>
   <details><summary>Thermostate (${r.thermostate.length})</summary>${wahl('thermostate',kan('thermostat'))}</details><details><summary>Fensterkontakte (${r.fenster.length})</summary>${wahl('fenster',kan('fenster'))}</details>
   <div class="reihe" style="margin-top:14px"><button class="haupt">Raum speichern</button><button type="button" id="rl" class="gefahr">Raum löschen</button></div></form>`;
-  const speichern=async(d,t)=>{const x={...r,...d};for(const k of['ist','soll','ventil','feuchte','ziel','grund','bis','hand','fensterAuf','unterwegs'])delete x[k];const ok=await tu(()=>api('raum',x),t);if(ok)Object.assign(r,d);return ok};
+  const speichern=async(d,t)=>{const x={...r,...d};for(const k of['ist','soll','ventil','feuchte','ziel','grund','bis','hand','fensterAuf','unterwegs','stumm'])delete x[k];const ok=await tu(()=>api('raum',x),t);if(ok)Object.assign(r,d);return ok};
   const kopf=()=>{const v=wunsch??(r.aktiv?r.ziel:r.soll??20);const extra=[r.ventil!=null?`Ventil ${Math.round(r.ventil)} % offen`:'',r.feuchte!=null?`Luftfeuchte ${Math.round(r.feuchte)} %`:'',r.fenster.length?(r.fensterAuf?'Fenster offen':'Fenster zu'):''].filter(Boolean).join(', ');
     $('#kopf').innerHTML=`<p><span class="ist" style="font-size:44px">${grad(r.ist)}<small> °C gemessen</small></span></p><p class="leise">${lage(r)}${extra?'<br>'+extra:''}</p>`+(r.aktiv?
     `<div class="regler"><button data-s="-.5" aria-label="Kälter">−</button><output aria-label="Solltemperatur">${grad(v)}</output><button data-s=".5" aria-label="Wärmer">+</button></div>
