@@ -22,6 +22,8 @@ import (
 
 type Lampe struct {
 	ID       string    `json:"id"`
+	Art      string    `json:"art,omitempty"` // leer = Govee
+	NurWeiss bool      `json:"nurWeiss,omitempty"`
 	Modell   string    `json:"modell"`
 	IP       string    `json:"ip"`
 	Name     string    `json:"name"`
@@ -43,11 +45,13 @@ type Govee struct {
 	gruppe    *net.UDPAddr
 	suchPort  int
 	stellPort int
+	yeeMu     sync.Mutex
+	yeePort   int
 }
 
 func neuesGovee(z *Zentrale) *Govee {
 	g := &Govee{z: z, datei: filepath.Join(z.verz, "lampen.json"), lampen: map[string]*Lampe{}, lausch: "0.0.0.0:4002",
-		gruppe: &net.UDPAddr{IP: net.IPv4(239, 255, 255, 250), Port: 4001}, suchPort: 4001, stellPort: 4003}
+		gruppe: &net.UDPAddr{IP: net.IPv4(239, 255, 255, 250), Port: 4001}, suchPort: 4001, stellPort: 4003, yeePort: 55443}
 	if b, err := os.ReadFile(g.datei); err == nil {
 		if json.Unmarshal(b, &g.lampen) != nil || g.lampen == nil {
 			log.Print("Lampen nicht lesbar, beginne neu")
@@ -82,6 +86,7 @@ func (g *Govee) oeffnen() error {
 }
 
 func (g *Govee) lauf() {
+	go g.yeeLauf()
 	for g.oeffnen() != nil {
 		time.Sleep(time.Minute)
 	}
@@ -90,6 +95,9 @@ func (g *Govee) lauf() {
 			g.suchen(false)
 		}
 		for _, l := range g.liste() {
+			if l.Art != "" {
+				continue
+			}
 			g.sende(l.IP, g.stellPort, "devStatus", map[string]any{})
 		}
 		time.Sleep(30 * time.Second)
@@ -115,11 +123,16 @@ func (g *Govee) sende(ip string, port int, cmd string, daten any) error {
 // suchen fragt per Rundruf, bei gruendlich zusätzlich jedes Gerät im Heimnetz
 // einzeln, denn manche WLANs halten Rundrufe zurück.
 func (g *Govee) suchen(gruendlich bool) {
+	if gruendlich {
+		g.yeeSuchen()
+	}
 	frage := map[string]any{"account_topic": "reserve"}
 	g.sende(g.gruppe.IP.String(), g.gruppe.Port, "scan", frage)
 	ziele := map[string]bool{}
 	for _, l := range g.liste() {
-		ziele[l.IP] = true
+		if l.Art == "" {
+			ziele[l.IP] = true
+		}
 	}
 	if gruendlich && g.z.netz != nil {
 		for _, n := range g.z.netz.liste() {
@@ -201,7 +214,7 @@ func (g *Govee) antwort(b []byte, ip string) {
 			return
 		}
 		for _, l := range g.lampen {
-			if l.IP == ip {
+			if l.IP == ip && l.Art == "" {
 				l.An, l.Hell, l.Weiss, l.Gemeldet = *d.OnOff == 1, d.Brightness, d.Kelvin, time.Now()
 				l.Farbe = fmt.Sprintf("#%02x%02x%02x", d.Color.R, d.Color.G, d.Color.B)
 			}
@@ -254,9 +267,9 @@ func (b LichtBefehl) pruefen() error {
 func (g *Govee) stelle(id string, b LichtBefehl) error {
 	g.mu.Lock()
 	l := g.lampen[id]
-	ip := ""
+	ip, stand := "", Lampe{}
 	if l != nil {
-		ip = l.IP
+		ip, stand = l.IP, *l
 	}
 	g.mu.Unlock()
 	if l == nil {
@@ -264,6 +277,12 @@ func (g *Govee) stelle(id string, b LichtBefehl) error {
 	}
 	if err := b.pruefen(); err != nil {
 		return err
+	}
+	if b == (LichtBefehl{}) {
+		return errors.New("Kein Befehl angegeben.")
+	}
+	if stand.Art == yeelight {
+		return g.yeeStelle(stand, b)
 	}
 	type schritt struct {
 		cmd   string
@@ -286,9 +305,6 @@ func (g *Govee) stelle(id string, b LichtBefehl) error {
 	}
 	if b.Hell != nil {
 		s = append(s, schritt{"brightness", map[string]any{"value": *b.Hell}})
-	}
-	if len(s) == 0 {
-		return errors.New("Kein Befehl angegeben.")
 	}
 	for i, x := range s {
 		if i > 0 {

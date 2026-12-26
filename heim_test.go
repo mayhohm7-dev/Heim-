@@ -770,3 +770,97 @@ func TestRegelbau(t *testing.T) {
 		t.Error("der Probelauf hat geschaltet")
 	}
 }
+
+func TestYeelight(t *testing.T) {
+	a := bauen(t)
+	a.z.netz = neuesNetz(a.z)
+	a.z.netz.uebernehmen([]NetzGeraet{{MAC: "78:11:DC:AB:5E:1F", Name: "LichtKueche", IP: "127.0.0.1", Da: true}}, a.zeit)
+	h, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer h.Close()
+	var mu sync.Mutex
+	power, hell, ct, befehle := "off", "80", "4000", []string{}
+	go func() {
+		for {
+			c, err := h.Accept()
+			if err != nil {
+				return
+			}
+			go func() {
+				defer c.Close()
+				d := json.NewDecoder(c)
+				for {
+					var q struct {
+						ID     int
+						Method string
+						Params []any
+					}
+					if d.Decode(&q) != nil {
+						return
+					}
+					mu.Lock()
+					erg := `"result":["ok"]`
+					if q.Method == "get_prop" {
+						erg = fmt.Sprintf(`"result":["%s","%s","2","%s","","0","0"]`, power, hell, ct)
+					} else {
+						befehle = append(befehle, fmt.Sprint(q.Method, q.Params[0]))
+						switch {
+						case q.Method == "set_power":
+							power = q.Params[0].(string)
+						case power == "off":
+							erg = `"error":{"code":-5000,"message":"general error"}`
+						case q.Method == "set_bright":
+							hell = fmt.Sprint(q.Params[0])
+						case q.Method == "set_ct_abx":
+							ct = fmt.Sprint(q.Params[0])
+						}
+					}
+					fmt.Fprintf(c, "{\"method\":\"props\",\"params\":{\"power\":\"on\"}}\r\n{\"id\":%d, %s}\r\n", q.ID, erg)
+					mu.Unlock()
+				}
+			}()
+		}
+	}()
+	g := neuesGovee(a.z)
+	a.z.govee = g
+	g.yeePort = h.Addr().(*net.TCPAddr).Port
+	g.yeeSuchen()
+	time.Sleep(200 * time.Millisecond)
+	l := g.liste()
+	if len(l) != 1 || l[0].Name != "LichtKueche" || l[0].An || l[0].Hell != 80 || l[0].Weiss != 4000 || !l[0].NurWeiss {
+		t.Fatal("Suche", l)
+	}
+	hw, w, f, nein := 30, 2000, "#ff0000", false
+	if err := g.stelle(l[0].ID, LichtBefehl{Weiss: &w, Hell: &hw}); err != nil {
+		t.Fatal(err)
+	}
+	if x := g.liste()[0]; !x.An || x.Hell != 30 || x.Weiss != 2700 {
+		t.Error("Stand", x)
+	}
+	if g.stelle(l[0].ID, LichtBefehl{Farbe: &f}) == nil || g.stelle(l[0].ID, LichtBefehl{}) == nil {
+		t.Error("ungültiger Befehl angenommen")
+	}
+	if err := g.stelle(l[0].ID, LichtBefehl{An: &nein}); err != nil || g.liste()[0].An {
+		t.Error("Ausschalten", err)
+	}
+	mu.Lock()
+	befehle = nil
+	mu.Unlock()
+	os.MkdirAll(filepath.Join(a.z.verz, "automationen"), 0o755)
+	os.WriteFile(filepath.Join(a.z.verz, "automationen", "y.js"), []byte(`var l=licht("lichtkueche"); l.an(); l.weiss(3000); l.hell(40);`), 0o644)
+	a.z.skripte = &Skripte{z: a.z}
+	a.z.skripte.neuStarten()
+	time.Sleep(400 * time.Millisecond)
+	mu.Lock()
+	if s := strings.Join(befehle, " "); s != "set_poweron set_poweron set_ct_abx3000 set_poweron set_bright40" {
+		t.Error("Reihenfolge", s)
+	}
+	mu.Unlock()
+	h.Close()
+	time.Sleep(20 * time.Millisecond)
+	if g.stelle(l[0].ID, LichtBefehl{An: &nein}) == nil {
+		t.Error("tote Lampe meldet Erfolg")
+	}
+}

@@ -64,7 +64,7 @@ wert(gerät, datenpunkt)  letzter Wert, kann null oder undefined sein
 setze(gerät, datenpunkt, wert)  Homematic-Gerät schalten, nur Datenpunkte aus "setzbar"
 raum(name)  liefert ist, soll, ventil, feuchte (Zahl oder null), fensterOffen; .setze(temperatur, minuten) übersteuert den Zeitplan, minuten 0 heißt bis zum nächsten Schaltpunkt; .zeitplan() kehrt zum Zeitplan zurück
 abwesend()  liest, abwesend(true) und abwesend(false) setzen den Abwesenheitsbetrieb der Heizung
-licht(name)  liefert istAn, helligkeit und .an() .aus() .hell(1 bis 100) .farbe("#rrggbb") .weiss(2000 bis 9000 Kelvin)
+licht(name)  liefert istAn, helligkeit und .an() .aus() .hell(1 bis 100) .farbe("#rrggbb") .weiss(2000 bis 9000 Kelvin); bei "nur_weiss": true gibt es keine Farben und nur 2700 bis 6500 Kelvin
 imNetz(name)  true, wenn das Gerät gerade im Heimnetz ist
 sonne()  liefert aufgang und untergang als "HH:MM" und dunkel (true oder false)
 melde(text)  Nachricht aufs Handy
@@ -243,7 +243,7 @@ func (b *Regelbau) bestand() string {
 	lampen := []map[string]any{}
 	if z.govee != nil {
 		for _, l := range z.govee.liste() {
-			lampen = append(lampen, map[string]any{"name": l.Name, "an": l.An, "helligkeit": l.Hell})
+			lampen = append(lampen, map[string]any{"name": l.Name, "an": l.An, "helligkeit": l.Hell, "nur_weiss": l.NurWeiss})
 		}
 	}
 	netz := []string{}

@@ -467,17 +467,32 @@ func (k *Skript) start(z *Zentrale) {
 		}
 		return z.k.Weg
 	})
+	lichter := make(chan func(), 32)
+	go func(ende chan struct{}) {
+		for {
+			select {
+			case <-ende:
+				return
+			case f := <-lichter:
+				f()
+			}
+		}
+	}(k.ende)
 	vm.Set("licht", func(name string) map[string]any {
 		id := z.govee.finde(name)
 		if id == "" {
 			wirf("Lampe „%s“ nicht gefunden", name)
 		}
-		tu := func(b LichtBefehl) {
-			go func() {
+		tu := func(b LichtBefehl) { // der Reihe nach, sonst überholt „hell“ das „an“
+			select {
+			case lichter <- func() {
 				if err := z.govee.stelle(id, b); err != nil {
 					k.fehlerMelden(err)
 				}
-			}()
+			}:
+			default:
+				wirf("zu viele Lichtbefehle auf einmal")
+			}
 		}
 		ja, nein := true, false
 		m := map[string]any{

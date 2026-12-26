@@ -39,6 +39,7 @@ Heim liest zuerst nur mit. Erst „Steuerung einschalten“ in einem Raum übern
 | `update.go`, `addon/start.sh` | Selbstupdate und Rücknahme |
 | `web.go`, `web/index.html` | Oberfläche |
 | `govee.go` | Govee-Lampen über die lokale LAN-Schnittstelle |
+| `yeelight.go` | Yeelight-Lampen über ihre LAN-Steuerung |
 | `simulation.go` | nachgebaute Geräte für Tests |
 
 Einstellungen liegen nur auf der CCU unter `/usr/local/addons/heim/daten`. Im Repo stehen keine Passwörter oder Schlüssel.

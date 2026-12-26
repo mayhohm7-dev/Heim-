@@ -6,7 +6,7 @@
 <style>
 :root{--grund:#eef1f0;--blatt:#fff;--tinte:#1b292d;--leise:#566a70;--linie:#d3dcdb;--petrol:#0f5c63;--aufpetrol:#fff;--warnung:#a63a14;--warngrund:#fbe6dc;color-scheme:light}
 @media(prefers-color-scheme:dark){:root{--grund:#142023;--blatt:#1c2b2f;--tinte:#e6eeed;--leise:#9db1b5;--linie:#31464b;--petrol:#7fc9cd;--aufpetrol:#10272a;--warnung:#ffb595;--warngrund:#44271c;color-scheme:dark}}
-*{box-sizing:border-box}
+*{box-sizing:border-box}[hidden]{display:none!important}
 body{margin:0;background:var(--grund);color:var(--tinte);font:16px/1.45 "Avenir Next","Segoe UI Variable Text","Segoe UI",Roboto,"Noto Sans",sans-serif;padding-bottom:calc(72px + env(safe-area-inset-bottom))}
 main{max-width:720px;margin:0 auto;padding:20px 16px}
 h1{font-size:28px;line-height:1.15;margin:4px 0 16px;font-weight:650;letter-spacing:-.01em;overflow-wrap:anywhere}
@@ -124,10 +124,10 @@ function lichtListe(L){return L.length?`<h2 style="margin-top:36px">Licht</h2>`+
 async function licht(id,da){let l;const hol=async()=>{l=(await api('licht')).lampen.find(x=>x.id==id)};await hol();if(!da())return;if(!l){location.hash='';return}
   $('#m').innerHTML=`<h1>${esc(l.name)}</h1><p class="leise" id="ll"></p><button id="ls" style="min-width:160px"></button>
   <label class="feld" style="margin-top:24px"><span>Helligkeit <b id="hw"></b></span><input type="range" id="lh" min="1" max="100" style="padding:0;accent-color:var(--petrol)"></label>
-  <label class="feld"><span>Farbe</span><input type="color" id="lf" style="height:56px;padding:4px"></label>
+  <label class="feld" ${l.nurWeiss?'hidden':''}><span>Farbe</span><input type="color" id="lf" style="height:56px;padding:4px"></label>
   <h2>Weiß</h2><div class="reihe">${[[2700,'Warm'],[4000,'Neutral'],[6500,'Kalt']].map(([k,t])=>`<button data-w="${k}">${t}</button>`).join('')}</div>
   <h2>Einstellungen</h2><p class="leise klein">Modell ${esc(l.modell)}, IP ${esc(l.ip)}. Gesteuert wird direkt im Heimnetz, ohne Cloud.</p><form id="lr" class="reihe"><input id="ln" value="${esc(l.name)}" maxlength="80" aria-label="Name der Lampe" style="flex:1;width:auto" required><button>Umbenennen</button></form><button class="text gefahr" id="lx">Lampe entfernen</button>`;
-  const mal=()=>{$('#ll').textContent=stumm(l)?'Die Lampe antwortet nicht. Ist sie am Strom und in der Govee-App die LAN-Steuerung eingeschaltet?':l.an?'Eingeschaltet':'Ausgeschaltet';$('#ls').textContent=l.an?'Ausschalten':'Einschalten';$('#ls').className=l.an?'haupt':'';
+  const mal=()=>{$('#ll').textContent=stumm(l)?'Die Lampe antwortet nicht. Ist sie am Strom und die LAN-Steuerung eingeschaltet?':l.an?'Eingeschaltet':'Ausgeschaltet';$('#ls').textContent=l.an?'Ausschalten':'Einschalten';$('#ls').className=l.an?'haupt':'';
     if(document.activeElement!=$('#lh')){$('#lh').value=l.hell||1;$('#hw').textContent=(l.hell||1)+' %'}if(document.activeElement!=$('#lf')&&!l.weiss)$('#lf').value=l.farbe;document.querySelectorAll('[data-w]').forEach(b=>b.classList.toggle('haupt',+b.dataset.w==l.weiss))};
   const sende=async d=>{if(await tu(()=>api('licht',{id,...d})))setTimeout(async()=>{try{await hol();if(da()&&l)mal()}catch{}},1300)};
   $('#ls').onclick=()=>{l.an=!l.an;mal();sende({an:l.an})};$('#lh').oninput=e=>$('#hw').textContent=e.target.value+' %';$('#lh').onchange=e=>{sende({an:true,hell:+e.target.value});e.target.blur()};
@@ -191,7 +191,7 @@ function diagramm(p,h){if(p.length<2)return'<p class="leise" style="margin-top:1
 async function geraete(_,da){Z=await api('zustand');const G=await api('geraete');if(!da())return;
   $('#m').innerHTML=`<h1>Geräte</h1>${warnungen()}<p class="leise">${G.length} angelernt. Neue Geräte lernst du in der <a href="/" target="_blank" rel="noopener" style="color:var(--petrol)">CCU-Oberfläche</a> an.</p>
   ${G.map((g,i)=>`<details data-g="${i}"><summary>${esc(g.name)} <span class="leise klein">${esc(g.typ)}</span></summary><div></div></details>`).join('')}
-  <h2>Govee-Lampen</h2><p class="leise">Schalte in der Govee-App im Gerät unter Einstellungen „LAN-Steuerung“ ein. Fehlt der Schalter, kann das Modell es nicht. Gefundene Lampen stehen dann auf der Seite Räume.</p><button id="gs">Lampen suchen</button>
+  <h2>Lampen</h2><p class="leise">Heim steuert Lampen von Govee und Yeelight. Schalte in deren App im Gerät unter Einstellungen „LAN-Steuerung“ ein. Fehlt der Schalter, kann das Modell es nicht. Gefundene Lampen stehen dann auf der Seite Räume.</p><button id="gs">Lampen suchen</button>
   <h2>Raum anlegen</h2><form id="nr" class="reihe"><input id="nn" placeholder="z. B. Bad" aria-label="Name des neuen Raums" maxlength="80" required style="flex:1;width:auto"><button>Anlegen</button></form>`;
   $('#gs').onclick=async e=>{e.target.disabled=true;toast('Suche läuft …');const v=await tu(()=>api('licht-suchen',{}));e.target.disabled=false;if(v)toast(v.gefunden?v.gefunden+(v.gefunden==1?' Lampe bekannt':' Lampen bekannt'):'Keine Lampe hat geantwortet. Ist die LAN-Steuerung an?')};
   $('#nr').onsubmit=async e=>{e.preventDefault();const v=await tu(()=>api('raum',{name:$('#nn').value,thermostate:[],fenster:[]}));if(v)location.hash='raum/'+v.id};
