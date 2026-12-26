@@ -398,6 +398,33 @@ func (k *Skript) start(z *Zentrale) {
 		}
 		return z.k.Weg
 	})
+	vm.Set("licht", func(name string) map[string]any {
+		id := z.govee.finde(name)
+		if id == "" {
+			wirf("Lampe „%s“ nicht gefunden", name)
+		}
+		tu := func(b LichtBefehl) {
+			go func() {
+				if err := z.govee.stelle(id, b); err != nil {
+					k.fehlerMelden(err)
+				}
+			}()
+		}
+		ja, nein := true, false
+		m := map[string]any{
+			"an":    func() { tu(LichtBefehl{An: &ja}) },
+			"aus":   func() { tu(LichtBefehl{An: &nein}) },
+			"hell":  func(n int) { tu(LichtBefehl{Hell: &n}) },
+			"farbe": func(f string) { tu(LichtBefehl{Farbe: &f}) },
+			"weiss": func(n int) { tu(LichtBefehl{Weiss: &n}) },
+		}
+		for _, l := range z.govee.liste() {
+			if l.ID == id {
+				m["istAn"], m["helligkeit"] = l.An, l.Hell
+			}
+		}
+		return m
+	})
 	vm.Set("imNetz", func(name string) bool {
 		da, gefunden := z.netz.imNetz(name)
 		if !gefunden {

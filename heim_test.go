@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -17,6 +18,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -275,6 +277,7 @@ func TestWeb(t *testing.T) {
 	a.z.skripte = &Skripte{z: a.z}
 	a.z.update = &Updater{z: a.z}
 	a.z.netz = neuesNetz(a.z)
+	a.z.govee = neuesGovee(a.z)
 	s := httptest.NewServer(neuesWeb(a.z, &Logbuch{}).handler())
 	defer s.Close()
 	var keks *http.Cookie
@@ -546,5 +549,109 @@ func TestAufraeumen(t *testing.T) {
 	n.uebernehmen([]NetzGeraet{{MAC: "A1", Da: true}, {MAC: "A2", Da: true}}, a.zeit)
 	if g := n.Geraete["A2"]; g == nil || g.Bekannt {
 		t.Error("zurückgekehrtes Gerät nicht als neu gemeldet")
+	}
+}
+
+// goveeNachbau spielt eine Lampe auf 127.0.0.1 und merkt sich die Befehle.
+func goveeNachbau(t testing.TB) (such, stell *net.UDPConn, zustand func() string) {
+	auf := func() *net.UDPConn {
+		c, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { c.Close() })
+		return c
+	}
+	such, stell = auf(), auf()
+	var mu sync.Mutex
+	an, hell, k, r, g, b := 0, 40, 0, 1, 2, 3
+	lies := func(c *net.UDPConn) {
+		buf := make([]byte, 2048)
+		for {
+			n, von, err := c.ReadFromUDP(buf)
+			if err != nil {
+				return
+			}
+			var m struct {
+				Msg struct {
+					Cmd  string
+					Data struct {
+						Value            int
+						Color            struct{ R, G, B int }
+						ColorTemInKelvin int
+					}
+				}
+			}
+			json.Unmarshal(buf[:n], &m)
+			mu.Lock()
+			switch m.Msg.Cmd {
+			case "scan":
+				c.WriteToUDP([]byte(`{"msg":{"cmd":"scan","data":{"ip":"9.9.9.9","device":"1F:80:D4:13:68:5B:4A:9C","sku":"H619A"}}}`), von)
+			case "turn":
+				an = m.Msg.Data.Value
+			case "brightness":
+				hell = m.Msg.Data.Value
+			case "colorwc":
+				k, r, g, b = m.Msg.Data.ColorTemInKelvin, m.Msg.Data.Color.R, m.Msg.Data.Color.G, m.Msg.Data.Color.B
+			case "devStatus":
+				c.WriteToUDP([]byte(fmt.Sprintf(`{"msg":{"cmd":"devStatus","data":{"onOff":%d,"brightness":%d,"color":{"r":%d,"g":%d,"b":%d},"colorTemInKelvin":%d}}}`, an, hell, r, g, b, k)), von)
+			}
+			mu.Unlock()
+		}
+	}
+	go lies(such)
+	go lies(stell)
+	return such, stell, func() string { mu.Lock(); defer mu.Unlock(); return fmt.Sprint(an, hell, k, r, g, b) }
+}
+
+func TestGovee(t *testing.T) {
+	a := bauen(t)
+	a.z.netz = neuesNetz(a.z)
+	a.z.netz.uebernehmen([]NetzGeraet{{MAC: "D4:13:68:5B:4A:9C", Name: "kueche-led", IP: "127.0.0.1", Da: true}}, a.zeit)
+	such, stell, zustand := goveeNachbau(t)
+	g := neuesGovee(a.z)
+	a.z.govee = g
+	g.lausch = "127.0.0.1:0"
+	g.suchPort, g.stellPort = such.LocalAddr().(*net.UDPAddr).Port, stell.LocalAddr().(*net.UDPAddr).Port
+	if err := g.oeffnen(); err != nil {
+		t.Fatal(err)
+	}
+	defer g.sock.Close()
+	g.gruppe = &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: g.suchPort}
+	g.suchen(true)
+	time.Sleep(200 * time.Millisecond)
+	l := g.liste()
+	if len(l) != 1 || l[0].Name != "kueche-led" || l[0].IP != "127.0.0.1" || l[0].Modell != "H619A" {
+		t.Fatal("Suche", l)
+	}
+	ja, hell, farbe, weiss, falsch := true, 55, "#ff8001", 2700, 101
+	if err := g.stelle(l[0].ID, LichtBefehl{An: &ja, Farbe: &farbe, Hell: &hell}); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(900 * time.Millisecond)
+	if z := zustand(); z != "1 55 0 255 128 1" {
+		t.Error("Befehle", z)
+	}
+	if x := g.liste()[0]; !x.An || x.Hell != 55 || x.Farbe != "#ff8001" {
+		t.Error("Rückmeldung", x)
+	}
+	g.stelle(l[0].ID, LichtBefehl{Weiss: &weiss})
+	time.Sleep(100 * time.Millisecond)
+	if z := zustand(); z != "1 55 2700 0 0 0" {
+		t.Error("Weiß", z)
+	}
+	if g.stelle(l[0].ID, LichtBefehl{Hell: &falsch}) == nil || g.stelle("x", LichtBefehl{An: &ja}) == nil || g.stelle(l[0].ID, LichtBefehl{}) == nil {
+		t.Error("ungültiger Befehl angenommen")
+	}
+	if n := neuesGovee(a.z); len(n.lampen) != 1 {
+		t.Error("nicht gespeichert")
+	}
+	os.MkdirAll(filepath.Join(a.z.verz, "automationen"), 0o755)
+	os.WriteFile(filepath.Join(a.z.verz, "automationen", "l.js"), []byte(`var l=licht("Kueche-LED"); log(l.istAn+" "+l.helligkeit); l.aus();`), 0o644)
+	a.z.skripte = &Skripte{z: a.z}
+	a.z.skripte.neuStarten()
+	time.Sleep(300 * time.Millisecond)
+	if z := zustand(); !strings.HasPrefix(z, "0 ") {
+		t.Error("Skript schaltet nicht", z)
 	}
 }

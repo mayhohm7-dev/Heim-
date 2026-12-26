@@ -183,6 +183,7 @@ func (w *Web) handler() http.Handler {
 	w.geraete(get, post)
 	w.system(get, post)
 	w.netzwerk(get, post)
+	w.licht(get, post)
 	return m
 }
 
@@ -755,5 +756,55 @@ func (w *Web) netzwerk(get getF, post postF) {
 		}
 		n.sofort()
 		return nil, z.speichern()
+	})
+}
+
+func (w *Web) licht(get getF, post postF) {
+	g := w.z.govee
+	get("licht", func(url.Values) (any, error) {
+		l := g.liste()
+		g.mu.Lock()
+		defer g.mu.Unlock()
+		return map[string]any{"lampen": l, "fehler": g.fehler, "jetzt": time.Now()}, nil
+	})
+	post("licht", false, func(a anfrage) (any, error) {
+		var q struct {
+			ID string
+			LichtBefehl
+		}
+		if err := a.lies(&q); err != nil {
+			return nil, err
+		}
+		return nil, g.stelle(q.ID, q.LichtBefehl)
+	})
+	post("licht-suchen", false, func(a anfrage) (any, error) {
+		g.suchen(true)
+		time.Sleep(2500 * time.Millisecond)
+		return map[string]int{"gefunden": len(g.liste())}, nil
+	})
+	post("licht-aendern", false, func(a anfrage) (any, error) {
+		var q struct {
+			ID, Name string
+			Loeschen bool
+		}
+		if err := a.lies(&q); err != nil {
+			return nil, err
+		}
+		q.Name = strings.TrimSpace(q.Name)
+		g.mu.Lock()
+		defer g.mu.Unlock()
+		l := g.lampen[q.ID]
+		switch {
+		case l == nil:
+			return nil, errors.New("Diese Lampe ist nicht bekannt.")
+		case q.Loeschen:
+			delete(g.lampen, q.ID)
+		case q.Name == "" || len(q.Name) > 80:
+			return nil, errors.New("Die Lampe braucht einen Namen (höchstens 80 Zeichen).")
+		default:
+			l.Name = q.Name
+		}
+		g.sichern()
+		return nil, nil
 	})
 }

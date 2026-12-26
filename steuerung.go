@@ -67,6 +67,7 @@ type Zentrale struct {
 	skripte   *Skripte
 	update    *Updater
 	netz      *Netz
+	govee     *Govee
 	anstoss   chan struct{}
 	jetzt     func() time.Time
 	takt      time.Time

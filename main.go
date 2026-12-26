@@ -109,6 +109,7 @@ func main() {
 		})
 	}
 	z.netz = neuesNetz(z)
+	z.govee = neuesGovee(z)
 	z.skripte.neuStarten()
 
 	go func() {
@@ -123,6 +124,7 @@ func main() {
 	go z.lauf()
 	go z.skripte.uhrLauf()
 	go z.netz.lauf()
+	go z.govee.lauf()
 	go z.update.bestaetigen("http://" + *web + pfad + "api/lebt")
 	if *basis != "" {
 		go z.update.lauf()

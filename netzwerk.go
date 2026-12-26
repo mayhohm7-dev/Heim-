@@ -247,6 +247,17 @@ func (n *Netz) imNetz(name string) (da, gefunden bool) {
 	return
 }
 
+func (n *Netz) nameVon(ip string) string {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	for _, g := range n.Geraete {
+		if g.IP == ip && g.Da {
+			return g.Name
+		}
+	}
+	return ""
+}
+
 func (n *Netz) liste() []NetzGeraet {
 	n.mu.Lock()
 	defer n.mu.Unlock()
