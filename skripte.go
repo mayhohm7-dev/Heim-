@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -47,6 +48,7 @@ type horcher struct {
 }
 type uhr struct {
 	min     int
+	sonne   int // 0 = feste Uhrzeit, 1 = Aufgang, 2 = Untergang; min zählt dann ab dort
 	tage    [7]bool
 	fn      goja.Callable
 	zuletzt string
@@ -56,6 +58,86 @@ type Skripte struct {
 	mu   sync.Mutex
 	z    *Zentrale
 	alle map[string]*Skript
+
+	sonneMu    sync.Mutex
+	auf, unter int // Minuten seit Mitternacht
+}
+
+var sonnenMuster = regexp.MustCompile(`^sonnen(aufgang|untergang)([+-]\d{1,3})?$`)
+
+func uhrLesen(zeit string, tage goja.Value) (u uhr, err error) {
+	if m := sonnenMuster.FindStringSubmatch(zeit); m != nil {
+		u.sonne = 1
+		if m[1] == "untergang" {
+			u.sonne = 2
+		}
+		u.min, _ = strconv.Atoi(m[2])
+	} else if uhrzeitMuster.MatchString(zeit) {
+		u.min = minuten(zeit)
+	} else {
+		return u, fmt.Errorf("Uhrzeit nicht erkannt: %s (Beispiele: 06:30, sonnenuntergang-30)", zeit)
+	}
+	ts := ""
+	if tage != nil && !goja.IsUndefined(tage) && !goja.IsNull(tage) {
+		ts = tage.String()
+	}
+	u.tage, err = tageLesen(ts)
+	return u, err
+}
+
+// sonneLesen fragt die CCU, die ihren Standort aus der Systemsteuerung kennt.
+func (s *Skripte) sonneLesen() {
+	t, err := s.z.ccu.rega(`WriteLine("S" # system.SunriseTime("%H:%M") # system.SunsetTime("%H:%M"));`)
+	if err != nil || len(t) < 11 || t[0] != 'S' || !uhrzeitMuster.MatchString(t[1:6]) || !uhrzeitMuster.MatchString(t[6:11]) {
+		return // der letzte Stand bleibt gültig
+	}
+	s.sonneMu.Lock()
+	s.auf, s.unter = minuten(t[1:6]), minuten(t[6:11])
+	s.sonneMu.Unlock()
+}
+
+// sonnenZeiten nimmt mittlere Werte, solange die CCU noch nichts geliefert hat.
+func (s *Skripte) sonnenZeiten() (auf, unter int) {
+	s.sonneMu.Lock()
+	defer s.sonneMu.Unlock()
+	if s.unter == 0 {
+		return 7 * 60, 19 * 60
+	}
+	return s.auf, s.unter
+}
+
+func (s *Skripte) sonneWerte() map[string]any {
+	a, u := s.sonnenZeiten()
+	s.z.mu.Lock()
+	t := s.z.jetzt().In(s.z.k.zone())
+	s.z.mu.Unlock()
+	m := t.Hour()*60 + t.Minute()
+	h := func(m int) string { return fmt.Sprintf("%02d:%02d", m/60, m%60) }
+	return map[string]any{"aufgang": h(a), "untergang": h(u), "dunkel": m < a || m >= u}
+}
+
+// raumWerte ist die Momentaufnahme eines Raums für Regeln, nil wenn es ihn nicht gibt.
+func (z *Zentrale) raumWerte(name string) map[string]any {
+	z.mu.Lock()
+	defer z.mu.Unlock()
+	for i := range z.k.Raeume {
+		r := z.k.Raeume[i]
+		if !strings.EqualFold(r.Name, name) {
+			continue
+		}
+		m := z.messwerte(&r)
+		erg := map[string]any{"id": r.ID, "name": r.Name, "ist": nil, "soll": nil, "ventil": nil, "feuchte": nil, "fensterOffen": false}
+		for n, p := range map[string]*float64{"ist": m.Ist, "soll": m.Soll, "ventil": m.Ventil, "feuchte": m.Feuchte} {
+			if p != nil {
+				erg[n] = *p
+			}
+		}
+		if st := z.raum[r.ID]; st != nil {
+			erg["fensterOffen"] = !st.fensterSeit.IsZero()
+		}
+		return erg
+	}
+	return nil
 }
 
 var skriptName = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,40}$`)
@@ -147,17 +229,24 @@ func (z *Zentrale) finde(name, dp string) string {
 }
 
 func (s *Skripte) uhrLauf() {
+	var gelesen time.Time
 	for {
+		if time.Since(gelesen) > time.Hour {
+			gelesen = time.Now()
+			go s.sonneLesen()
+		}
 		time.Sleep(5 * time.Second)
 		s.z.mu.Lock()
 		t := s.z.jetzt().In(s.z.k.zone())
 		s.z.mu.Unlock()
 		stempel := t.Format("2006-01-02 15:04")
+		auf, unter := s.sonnenZeiten()
 		for _, k := range s.liste() {
 			k.mu.Lock()
 			for i := range k.uhren {
 				u := &k.uhren[i]
-				if u.min == t.Hour()*60+t.Minute() && u.tage[(int(t.Weekday())+6)%7] && u.zuletzt != stempel {
+				min := u.min + []int{0, auf, unter}[u.sonne]
+				if min == t.Hour()*60+t.Minute() && u.tage[(int(t.Weekday())+6)%7] && u.zuletzt != stempel {
 					u.zuletzt = stempel
 					fn := u.fn
 					go k.gib(func() error { _, err := fn(goja.Undefined()); return err })
@@ -299,18 +388,11 @@ func (k *Skript) start(z *Zentrale) {
 		k.mu.Unlock()
 	})
 	vm.Set("um", func(zeit string, f goja.Value, tage goja.Value) {
-		if !uhrzeitMuster.MatchString(zeit) {
-			wirf("Uhrzeit nicht erkannt: %s (Beispiel: 06:30)", zeit)
-		}
-		ts := ""
-		if tage != nil && !goja.IsUndefined(tage) {
-			ts = tage.String()
-		}
-		t, err := tageLesen(ts)
+		u, err := uhrLesen(zeit, tage)
 		if err != nil {
 			wirf("%v", err)
 		}
-		u := uhr{min: minuten(zeit), tage: t, fn: fn(f)}
+		u.fn = fn(f)
 		k.mu.Lock()
 		k.uhren = append(k.uhren, u)
 		k.mu.Unlock()
@@ -360,34 +442,21 @@ func (k *Skript) start(z *Zentrale) {
 		}()
 	})
 	vm.Set("raum", func(name string) map[string]any {
-		z.mu.Lock()
-		defer z.mu.Unlock()
-		for i := range z.k.Raeume {
-			r := z.k.Raeume[i]
-			if !strings.EqualFold(r.Name, name) {
-				continue
-			}
-			m := z.messwerte(&r)
-			erg := map[string]any{"name": r.Name, "ist": nil, "soll": nil, "ventil": nil, "feuchte": nil, "fensterOffen": false}
-			for n, p := range map[string]*float64{"ist": m.Ist, "soll": m.Soll, "ventil": m.Ventil, "feuchte": m.Feuchte} {
-				if p != nil {
-					erg[n] = *p
-				}
-			}
-			if st := z.raum[r.ID]; st != nil {
-				erg["fensterOffen"] = !st.fensterSeit.IsZero()
-			}
-			erg["setze"] = func(temp float64, min int) {
-				bremse()
-				if err := z.setzeHand(r.ID, temp, min, "Automation "+k.Name); err != nil {
-					wirf("%v", err)
-				}
-			}
-			erg["zeitplan"] = func() { z.handLoeschen(r.ID) }
-			return erg
+		erg := z.raumWerte(name)
+		if erg == nil {
+			wirf("Raum „%s“ nicht gefunden", name)
 		}
-		panic(vm.NewGoError(fmt.Errorf("Raum „%s“ nicht gefunden", name)))
+		id := erg["id"].(string)
+		erg["setze"] = func(temp float64, min int) {
+			bremse()
+			if err := z.setzeHand(id, temp, min, "Automation "+k.Name); err != nil {
+				wirf("%v", err)
+			}
+		}
+		erg["zeitplan"] = func() { z.handLoeschen(id) }
+		return erg
 	})
+	vm.Set("sonne", func() map[string]any { return z.skripte.sonneWerte() })
 	vm.Set("abwesend", func(v goja.Value) bool {
 		z.mu.Lock()
 		defer z.mu.Unlock()

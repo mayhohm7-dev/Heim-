@@ -278,6 +278,7 @@ func TestWeb(t *testing.T) {
 	a.z.update = &Updater{z: a.z}
 	a.z.netz = neuesNetz(a.z)
 	a.z.govee = neuesGovee(a.z)
+	a.z.regelbau = neuerRegelbau(a.z)
 	s := httptest.NewServer(neuesWeb(a.z, &Logbuch{}).handler())
 	defer s.Close()
 	var keks *http.Cookie
@@ -653,5 +654,119 @@ func TestGovee(t *testing.T) {
 	time.Sleep(300 * time.Millisecond)
 	if z := zustand(); !strings.HasPrefix(z, "0 ") {
 		t.Error("Skript schaltet nicht", z)
+	}
+}
+
+// claudeNachbau antwortet der Reihe nach mit den vorgegebenen Texten.
+func claudeNachbau(t testing.TB, antworten *[]regelAntwort, anfragen *[]string) string {
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("x-api-key") != "sk-ant-test" {
+			w.WriteHeader(401)
+			fmt.Fprint(w, `{"type":"error","error":{"type":"authentication_error","message":"invalid x-api-key"}}`)
+			return
+		}
+		if r.Method == "GET" {
+			fmt.Fprint(w, `{"data":[]}`)
+			return
+		}
+		b, _ := io.ReadAll(r.Body)
+		*anfragen = append(*anfragen, string(b))
+		a := (*antworten)[0]
+		*antworten = (*antworten)[1:]
+		j, _ := json.Marshal(map[string]any{"moeglich": a.Moeglich, "frage": a.Frage, "titel": a.Titel, "ablauf": a.Ablauf, "code": a.Code})
+		json.NewEncoder(w).Encode(map[string]any{"stop_reason": "end_turn", "content": []any{map[string]any{"type": "thinking", "thinking": ""}, map[string]any{"type": "text", "text": string(j)}}})
+	}))
+	t.Cleanup(s.Close)
+	return s.URL
+}
+
+func TestRegelbau(t *testing.T) {
+	a := bauen(t)
+	a.takt()
+	a.z.netz, a.z.govee, a.z.skripte = neuesNetz(a.z), neuesGovee(a.z), &Skripte{z: a.z}
+	a.z.govee.lampen["x"] = &Lampe{ID: "x", Name: "kueche-led"}
+	b := neuerRegelbau(a.z)
+	a.z.regelbau = b
+	a.z.k.MeldeURL = "https://ntfy.sh/geheim"
+	gut := "um(\"sonnenuntergang-30\",function(){licht(\"kueche-led\").an(); melde(\"an\")});"
+	antworten := []regelAntwort{
+		{Moeglich: false, Frage: "Welches Licht?"},
+		{Moeglich: true, Titel: "x", Code: `um("20:00",function(){licht("gibtsnicht").an()})`},
+		{Moeglich: true, Titel: "Küchenlicht: abends", Ablauf: "Geht an.\nJa\u2028boese()", Code: gut},
+	}
+	anfragen := []string{}
+	b.url = claudeNachbau(t, &antworten, &anfragen)
+	if _, err := b.beginnen("", "", "Licht an"); err == nil {
+		t.Error("ohne Schlüssel angenommen")
+	}
+	if b.schluesselSetzen("sk-ant-falsch") == nil || b.schluesselSetzen("sk-ant-test") != nil || b.schluessel() != "sk-ant-test" {
+		t.Error("Schlüsselprüfung")
+	}
+	warte := func(id string) Entwurf {
+		for i := 0; i < 100; i++ {
+			if e, _ := b.lies(id); !e.Arbeitet {
+				return e
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+		t.Fatal("dauert zu lange")
+		return Entwurf{}
+	}
+	id, err := b.beginnen("", "", "Licht abends an")
+	if e := warte(id); err != nil || e.Frage != "Welches Licht?" {
+		t.Fatal(err, e)
+	}
+	if _, err := b.uebernehmen(id); err == nil {
+		t.Error("Rückfrage übernommen")
+	}
+	id, err = b.beginnen(id, "", "in der Küche")
+	e := warte(id)
+	if err != nil || e.Fehler != "" || e.Code != gut {
+		t.Fatal(err, e)
+	}
+	if len(anfragen) != 3 || !strings.Contains(anfragen[2], "gibtsnicht“ nicht gefunden") || !strings.Contains(anfragen[0], "Thermostat Küche") ||
+		strings.Contains(strings.Join(anfragen, ""), "geheim") || strings.Contains(strings.Join(anfragen, ""), "sk-ant") {
+		t.Error("Anfragen", anfragen)
+	}
+	n, err := b.uebernehmen(id)
+	if err != nil || n != "kuechenlicht-abends" {
+		t.Fatal(n, err)
+	}
+	time.Sleep(50 * time.Millisecond)
+	for _, k := range a.z.skripte.liste() {
+		if k.Name == n {
+			k.mu.Lock()
+			kopf := regelKopf(k.Inhalt)
+			if k.fehler != "" || len(k.uhren) != 1 || k.uhren[0].sonne != 2 || k.uhren[0].min != -30 || kopf.Auftrag != "Licht abends an / in der Küche" || kopf.Ablauf != "Geht an. Ja boese()" {
+				t.Error(k.fehler, k.uhren, kopf)
+			}
+			k.mu.Unlock()
+		}
+	}
+	antworten = []regelAntwort{{Moeglich: true, Titel: "Neu", Ablauf: "b", Code: "// Titel: alt\n" + gut}}
+	id, _ = b.beginnen("", n, "früher")
+	warte(id)
+	if m, err := b.uebernehmen(id); err != nil || m != n || !strings.Contains(anfragen[3], "sonnenuntergang-30") {
+		t.Error("Ändern", m, err)
+	}
+	for code, ok := range map[string]bool{
+		`raum("Küche").setze(20,0); um("08:00",function(){})`: false, // schaltet beim Laden
+		`log("x")`:                                                                    false, // kein Auslöser
+		`alle(1,function(){while(true){}})`:                                           false,
+		`um("25:00",function(){})`:                                                    false,
+		`um("08:00",function(){raum("Küche").setze(99,0)})`:                           false,
+		`um("08:00",function(){nach(5,function(){gibtsnicht()})})`:                    false,
+		`wenn("` + badF + `","GIBTSNICHT",function(){})`:                              false,
+		`um("08:00",function(){setze("` + badF + `","STATE",true)})`:                  false, // nur lesbar
+		`wenn("` + badF + `","STATE",function(neu,alt){if(neu&&!alt)melde("auf")})`:   true,
+		`alle(5,function(){if(sonne().dunkel&&!abwesend())raum("Bad").setze(21,30)})`: true,
+		`um("sonnenaufgang+15",function(){abwesend(false)},"mo-fr")`:                  true,
+	} {
+		if err := a.z.skripte.probiere(code); (err == nil) != ok {
+			t.Errorf("%s: %v", code, err)
+		}
+	}
+	if a.b.zahlBefehle()+a.h.zahlBefehle() != 0 || len(a.z.hand) != 0 {
+		t.Error("der Probelauf hat geschaltet")
 	}
 }

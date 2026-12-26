@@ -52,6 +52,7 @@ func main() {
 	bidcos := flag.String("bidcos-port", "32001", "Port BidCos-RF")
 	regaP := flag.String("rega-port", "8183", "Port der ReGa")
 	api := flag.String("github", "https://api.github.com", "GitHub-Adresse")
+	claude := flag.String("claude", "https://api.anthropic.com", "Adresse der Claude-API")
 	selbsttest := flag.Bool("selbsttest", false, "Konfiguration prüfen und beenden")
 	freigeben := flag.Bool("freigeben", false, "alle Thermostate an ihr eigenes Wochenprogramm zurückgeben")
 	zeigeVersion := flag.Bool("version", false, "Version anzeigen")
@@ -92,6 +93,7 @@ func main() {
 	if os.Getenv("HEIM_SIMULATION") != "" {
 		simStarten() // nur mit Build-Tag „simulation“ wirksam
 	}
+	time.Local = k.zone() // new Date() in Regeln soll die Ortszeit liefern
 	lb := &Logbuch{}
 	log.SetFlags(0)
 	log.SetOutput(io.MultiWriter(zeitstempel{os.Stderr, k.zone()}, zeitstempel{lb, k.zone()}))
@@ -110,6 +112,8 @@ func main() {
 	}
 	z.netz = neuesNetz(z)
 	z.govee = neuesGovee(z)
+	z.regelbau = neuerRegelbau(z)
+	z.regelbau.url = *claude
 	z.skripte.neuStarten()
 
 	go func() {

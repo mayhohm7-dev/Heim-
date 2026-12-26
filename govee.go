@@ -238,6 +238,19 @@ type LichtBefehl struct {
 
 var farbMuster = regexp.MustCompile(`^#[0-9a-fA-F]{6}$`)
 
+func (b LichtBefehl) pruefen() error {
+	if b.Hell != nil && (*b.Hell < 1 || *b.Hell > 100) {
+		return errors.New("Die Helligkeit muss zwischen 1 und 100 liegen.")
+	}
+	if b.Farbe != nil && !farbMuster.MatchString(*b.Farbe) {
+		return errors.New("Die Farbe bitte wie #ff8800 angeben.")
+	}
+	if b.Weiss != nil && (*b.Weiss < 2000 || *b.Weiss > 9000) {
+		return errors.New("Der Weißton muss zwischen 2000 und 9000 Kelvin liegen.")
+	}
+	return nil
+}
+
 func (g *Govee) stelle(id string, b LichtBefehl) error {
 	g.mu.Lock()
 	l := g.lampen[id]
@@ -249,14 +262,8 @@ func (g *Govee) stelle(id string, b LichtBefehl) error {
 	if l == nil {
 		return errors.New("Diese Lampe ist nicht bekannt.")
 	}
-	if b.Hell != nil && (*b.Hell < 1 || *b.Hell > 100) {
-		return errors.New("Die Helligkeit muss zwischen 1 und 100 liegen.")
-	}
-	if b.Farbe != nil && !farbMuster.MatchString(*b.Farbe) {
-		return errors.New("Die Farbe bitte wie #ff8800 angeben.")
-	}
-	if b.Weiss != nil && (*b.Weiss < 2000 || *b.Weiss > 9000) {
-		return errors.New("Der Weißton muss zwischen 2000 und 9000 Kelvin liegen.")
+	if err := b.pruefen(); err != nil {
+		return err
 	}
 	type schritt struct {
 		cmd   string

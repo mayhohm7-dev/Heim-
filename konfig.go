@@ -54,6 +54,7 @@ type Konfig struct {
 	Update       UpdateKonfig      `json:"update"`
 	SkriptAus    map[string]bool   `json:"skriptAus"`
 	Fritz        FritzKonfig       `json:"fritz"`
+	KISchluessel string            `json:"kiSchluessel,omitempty"` // Claude-API, verlässt die CCU nur dorthin
 }
 
 func standardProfil() [7][]Schaltpunkt {

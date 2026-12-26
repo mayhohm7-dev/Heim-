@@ -184,6 +184,7 @@ func (w *Web) handler() http.Handler {
 	w.system(get, post)
 	w.netzwerk(get, post)
 	w.licht(get, post)
+	w.regeln(get, post)
 	return m
 }
 
@@ -587,7 +588,8 @@ func (w *Web) system(get getF, post postF) {
 		l := []map[string]any{}
 		for _, k := range z.skripte.liste() {
 			k.mu.Lock()
-			l = append(l, map[string]any{"name": k.Name, "inhalt": k.Inhalt, "geliefert": k.Geliefer, "an": k.vm != nil, "fehler": k.fehler, "log": append([]string{}, k.log...)})
+			kopf := regelKopf(k.Inhalt)
+			l = append(l, map[string]any{"titel": kopf.Titel, "auftrag": kopf.Auftrag, "ablauf": kopf.Ablauf, "name": k.Name, "inhalt": k.Inhalt, "geliefert": k.Geliefer, "an": k.vm != nil, "fehler": k.fehler, "log": append([]string{}, k.log...)})
 			k.mu.Unlock()
 		}
 		return l, nil
@@ -806,5 +808,34 @@ func (w *Web) licht(get getF, post postF) {
 		}
 		g.sichern()
 		return nil, nil
+	})
+}
+
+func (w *Web) regeln(get getF, post postF) {
+	b := w.z.regelbau
+	get("regelbau", func(url.Values) (any, error) { return map[string]bool{"schluesselDa": b.schluessel() != ""}, nil })
+	post("regelbau-schluessel", false, func(a anfrage) (any, error) {
+		var q struct{ Schluessel string }
+		if err := a.lies(&q); err != nil {
+			return nil, err
+		}
+		return nil, b.schluesselSetzen(q.Schluessel)
+	})
+	post("regel-text", false, func(a anfrage) (any, error) {
+		var q struct{ ID, Name, Text string }
+		if err := a.lies(&q); err != nil {
+			return nil, err
+		}
+		id, err := b.beginnen(q.ID, q.Name, q.Text)
+		return map[string]string{"id": id}, err
+	})
+	get("regel-entwurf", func(q url.Values) (any, error) { return b.lies(q.Get("id")) })
+	post("regel-uebernehmen", false, func(a anfrage) (any, error) {
+		var q struct{ ID string }
+		if err := a.lies(&q); err != nil {
+			return nil, err
+		}
+		n, err := b.uebernehmen(q.ID)
+		return map[string]string{"name": n}, err
 	})
 }

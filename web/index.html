@@ -50,6 +50,8 @@ table{width:100%;border-collapse:collapse;font-size:14px;margin-bottom:12px}td{p
 pre{background:var(--blatt);border:1px solid var(--linie);border-radius:6px;padding:10px;font-size:12.5px;overflow:auto;max-height:320px;white-space:pre-wrap;overflow-wrap:anywhere;margin:0 0 14px}
 #toast{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(84px + env(safe-area-inset-bottom));background:var(--tinte);color:var(--grund);padding:10px 16px;border-radius:6px;max-width:90vw;width:max-content;z-index:9}
 #toast:empty{display:none}svg text{fill:var(--leise);font-size:11px}
+textarea.satz{font:inherit;min-height:104px;white-space:pre-wrap;resize:vertical}
+.entwurf{border-left:4px solid var(--petrol);padding:2px 0 2px 16px;margin:0 0 20px}.entwurf h2{margin:0 0 6px}
 .legende{display:flex;gap:16px;font-size:14px;color:var(--leise);flex-wrap:wrap}.legende span::before{content:"";display:inline-block;width:14px;height:3px;margin-right:6px;vertical-align:middle;background:var(--f)}
 </style></head><body><main id="m"></main><nav id="n" hidden></nav><div id="toast" role="status"></div>
 <script>
@@ -231,6 +233,7 @@ async function netz(_,da){const offen=new Set();let N,erst=true;
 
 const HILFE=`wenn("Fenster Bad", "STATE", function (neu, alt) { ... });   bei jeder Meldung
 um("06:30", function () { ... }, "mo-fr");                     zur Uhrzeit
+um("sonnenuntergang-30", function () { ... });                 nach der Sonne
 alle(5, function () { ... });                                  alle 5 Minuten
 nach(60, function () { ... });                                 einmal nach 60 Sekunden
 wert("Gerät", "ACTUAL_TEMPERATURE")                            Wert lesen
@@ -240,22 +243,49 @@ r.setze(22, 60);  r.zeitplan();                                22 Grad für 60 M
 abwesend()  abwesend(true)                                     Abwesenheit
 var l = licht("kueche-led");  l.istAn  l.helligkeit
 l.an();  l.aus();  l.hell(50);  l.farbe("#ff8800");  l.weiss(2700);
+sonne()                                                        aufgang, untergang, dunkel
 imNetz("iPhone")                                               ist das Gerät im Heimnetz?
 melde("Text");  log("Text");                                   Handy oder Protokoll
 hole("https://...", function (text) { ... });                  Daten aus dem Netz`;
-async function automationen(name,da){const L=await api('skripte');if(!da())return;
-  if(!name){$('#m').innerHTML=`<h1>Regeln</h1><p class="leise">Eigene Regeln in JavaScript. Sie wirken sofort nach dem Speichern.</p>${L.map(s=>`<a class="raum" href="#automationen/${s.name}"><div class="kopf"><span class="name">${esc(s.name)}</span><span>${s.fehler?'Fehler':s.an?'an':'aus'}</span></div>${s.fehler?`<div class="lage" style="color:var(--warnung)">${esc(s.fehler.split('\n')[0])}</div>`:''}</a>`).join('')}<button class="haupt" id="neu" style="margin-top:12px">Neue Regel</button>`;
-    $('#neu').onclick=()=>location.hash='automationen/+';return}
+// Regel in eigenen Worten. Der Entwurf bleibt erhalten, wenn man die Seite wechselt.
+const BAU={};
+function regelbau(ziel,da,schluesselDa){const B=BAU[ziel]??={id:'',text:'',e:null},box=$('#bau');
+  if(!schluesselDa){box.innerHTML=`<h2>Claude verbinden</h2><p>Damit Claude deine Sätze in Regeln übersetzt, braucht Heim einen eigenen API-Schlüssel. Du erzeugst ihn unter <a href="https://platform.claude.com/" target="_blank" rel="noopener" style="color:var(--petrol)">platform.claude.com</a> bei „API Keys“. Abgerechnet wird dort nach Verbrauch, getrennt von einem Claude-Abo.</p>
+    <form id="ks"><label class="feld"><span>API-Schlüssel</span><input id="kw" type="password" autocomplete="off" required></label><button class="haupt">Schlüssel prüfen und speichern</button></form>
+    <p class="leise klein" style="margin-top:14px">Beim Erstellen einer Regel gehen dein Text, die Namen deiner Räume und Geräte (auch der im Heimnetz) und ihre aktuellen Werte an Claude. Fertige Regeln laufen allein auf der CCU3.</p>`;
+    $('#ks').onsubmit=async e=>{e.preventDefault();toast('Schlüssel wird geprüft …');if(await tu(()=>api('regelbau-schluessel',{schluessel:$('#kw').value}),'Claude ist verbunden'))zeige()};return}
+  const senden=async t=>{const v=await tu(()=>api('regel-text',{id:B.id,name:ziel,text:t}));if(!v||!da())return;B.id=v.id;B.text='';B.e={arbeitet:true};mal();warten()};
+  const warten=async()=>{while(da()&&B.e?.arbeitet){await new Promise(f=>setTimeout(f,1500));if(!da())return;
+    try{B.e=await api('regel-entwurf?id='+B.id)}catch(x){if(x.message.includes('nicht mehr da'))B.e={fehler:x.message},B.id=''}}if(da())mal()};
+  const eingabe=(frage,knopf,platz)=>`<form id="bf"><label class="feld"><span>${frage}</span><textarea class="satz" id="bt" maxlength="2000" placeholder="${platz}" required>${esc(B.text)}</textarea></label><div class="reihe"><button class="${B.e?.code?'':'haupt'}">${knopf}</button>${B.e?'<button type="button" class="text" id="bw">Verwerfen</button>':''}</div></form>`;
+  const mal=()=>{const e=B.e;
+    if(e?.arbeitet)box.innerHTML='<div class="entwurf" role="status"><h2>Claude schreibt die Regel</h2><p class="leise">Das dauert meist unter einer Minute. Heim probiert sie danach aus, ohne etwas zu schalten.</p></div>';
+    else if(e?.code)box.innerHTML=`<div class="entwurf"><h2>${esc(e.titel)}</h2><p>${esc(e.ablauf)}</p><p class="leise klein">Prüfe, ob das deinem Wunsch entspricht. Noch ist nichts eingeschaltet.</p><button class="haupt" id="bu">${ziel?'Änderung übernehmen':'Regel einschalten'}</button><details style="margin-top:14px"><summary class="leise klein">Code ansehen</summary><pre>${esc(e.code)}</pre></details></div>`+eingabe('Stimmt etwas nicht?','Ändern lassen','Zum Beispiel: lieber erst ab 19 Uhr');
+    else if(e?.frage)box.innerHTML=`<div class="entwurf"><h2>Rückfrage</h2><p>${esc(e.frage)}</p></div>`+eingabe('Deine Antwort','Antworten','');
+    else box.innerHTML=(e?.fehler?`<div class="warn">${esc(e.fehler)}</div>`:'')+eingabe(ziel?'Was soll sich ändern?':'Was soll passieren?',ziel?'Regel ändern':'Regel erstellen',ziel?'Zum Beispiel: nur am Wochenende':'Zum Beispiel: Schalte das Küchenlicht bei Sonnenuntergang warm ein und um 23 Uhr aus.');
+    if($('#bt'))$('#bt').oninput=x=>B.text=x.target.value;
+    if($('#bf'))$('#bf').onsubmit=x=>{x.preventDefault();x.submitter.disabled=true;senden($('#bt').value).finally(()=>{if(x.submitter)x.submitter.disabled=false})};
+    if($('#bw'))$('#bw').onclick=()=>{delete BAU[ziel];regelbau(ziel,da,true)};
+    if($('#bu'))$('#bu').onclick=async x=>{x.target.disabled=true;const v=await tu(()=>api('regel-uebernehmen',{id:B.id}),ziel?'Änderung übernommen':'Regel läuft');if(v){delete BAU[ziel];ziel?zeige():location.hash='automationen/'+v.name}else x.target.disabled=false}};
+  mal();warten()}
+async function automationen(name,da){const[L,K]=await Promise.all([api('skripte'),api('regelbau')]);if(!da())return;
+  if(!name){const zeile=s=>`<a class="raum" href="#automationen/${s.name}"><div class="kopf"><span class="name">${esc(s.titel||s.name)}</span><span>${s.fehler?'Fehler':s.an?'an':'aus'}</span></div>${s.fehler?`<div class="lage" style="color:var(--warnung);margin-bottom:0">${esc(s.fehler.split('\n')[0])}</div>`:s.ablauf?`<div class="lage" style="margin-bottom:0">${esc(s.ablauf)}</div>`:''}</a>`;
+    $('#m').innerHTML=`<h1>Regeln</h1><div id="bau"></div><div style="margin-top:32px">${L.map(zeile).join('')}</div>
+    <details><summary class="leise">Für Fortgeschrittene</summary><div class="reihe" style="margin-bottom:16px"><button id="neu">Regel selbst programmieren</button>${K.schluesselDa?'<button id="kx" class="gefahr">API-Schlüssel entfernen</button>':''}</div></details>`;
+    regelbau('',da,K.schluesselDa);$('#neu').onclick=()=>location.hash='automationen/+';
+    if($('#kx'))$('#kx').onclick=async()=>{if(confirm('Den API-Schlüssel aus Heim entfernen? Vorhandene Regeln laufen weiter.')&&await tu(()=>api('regelbau-schluessel',{schluessel:''}),'Entfernt'))zeige()};return}
   const neu=name=='+',s=neu?{name:'',inhalt:'',log:[],an:true}:L.find(x=>x.name==name);if(!s){location.hash='automationen';return}
-  $('#m').innerHTML=`<h1>${neu?'Neue Regel':esc(name)}</h1><form id="f">${neu?'<label class="feld"><span>Name, Kleinbuchstaben und Bindestriche</span><input id="na" pattern="[a-z0-9][a-z0-9\\-]*" maxlength="40" required></label>':''}
-  <label class="feld"><span>Code</span><textarea id="co" spellcheck="false" autocapitalize="off">${esc(s.inhalt)}</textarea></label><label class="haken"><input type="checkbox" id="an" ${s.an?'checked':''}>Eingeschaltet</label>
-  <div class="reihe" style="margin:8px 0 20px"><button class="haupt">Speichern</button>${neu||s.geliefert?'':'<button type="button" id="lo" class="gefahr">Löschen</button>'}</div></form>
-  ${neu?'':`<h2>Protokoll</h2><pre id="pr"></pre>`}<details><summary>Alle Befehle</summary><pre style="white-space:pre">${esc(HILFE)}</pre></details>`;
+  const code=`<form id="f">${neu?'<label class="feld"><span>Name, Kleinbuchstaben und Bindestriche</span><input id="na" pattern="[a-z0-9][a-z0-9\\-]*" maxlength="40" required></label>':''}
+  <label class="feld"><span>Code</span><textarea id="co" spellcheck="false" autocapitalize="off">${esc(s.inhalt)}</textarea></label><button class="${neu?'haupt':''}">Speichern</button></form><details style="margin-top:16px"><summary>Alle Befehle</summary><pre style="white-space:pre">${esc(HILFE)}</pre></details>`;
+  $('#m').innerHTML=neu?`<h1>Neue Regel</h1>${code}`:`<h1>${esc(s.titel||name)}</h1>${s.fehler?`<div class="warn">${esc(s.fehler.split('\n')[0])}</div>`:''}<p>${esc(s.ablauf||'Diese Regel ist von Hand geschrieben.')}</p>${s.auftrag?`<p class="leise klein">Dein Auftrag: ${esc(s.auftrag)}</p>`:''}
+  <label class="haken" style="margin-bottom:20px"><input type="checkbox" id="an" ${s.an?'checked':''}>Eingeschaltet</label><div id="bau"></div><h2>Protokoll</h2><pre id="pr"></pre>
+  <details><summary>Code</summary>${code}</details>${s.geliefert?'':'<p><button type="button" id="lo" class="gefahr" style="margin-top:16px">Regel löschen</button></p>'}`;
+  if(!neu){regelbau(name,da,K.schluesselDa);$('#an').onchange=async e=>{const v=e.target.checked;if(!await tu(()=>api('skript',{name,an:v}),v?'Regel läuft':'Regel ist aus'))e.target.checked=!v}}
   const pr=x=>{if($('#pr'))$('#pr').textContent=x.log.join('\n')||'Noch keine Einträge.'};pr(s);
   $('#co').onkeydown=e=>{if(e.key=='Tab'&&!e.shiftKey){e.preventDefault();e.target.setRangeText('  ',e.target.selectionStart,e.target.selectionEnd,'end')}};
-  $('#f').onsubmit=async e=>{e.preventDefault();const n=neu?$('#na').value:name;if(await tu(()=>api('skript',{name:n,inhalt:$('#co').value===s.inhalt&&!neu?undefined:$('#co').value,an:$('#an').checked}),'Gespeichert')){if(neu)location.hash='automationen/'+n;else s.inhalt=$('#co').value}};
-  if($('#lo'))$('#lo').onclick=async()=>{if(confirm(name+' löschen?')&&await tu(()=>api('skript',{name,loeschen:true}),'Gelöscht'))location.hash='automationen'};
-  takt=setInterval(async()=>{try{const x=(await api('skripte')).find(y=>y.name==name);if(x&&da())pr(x)}catch{}},3000)}
+  $('#f').onsubmit=async e=>{e.preventDefault();const n=neu?$('#na').value:name;if(await tu(()=>api('skript',{name:n,inhalt:$('#co').value,an:neu?true:$('#an').checked}),'Gespeichert')&&neu)location.hash='automationen/'+n};
+  if($('#lo'))$('#lo').onclick=async()=>{if(confirm('Diese Regel löschen?')&&await tu(()=>api('skript',{name,loeschen:true}),'Gelöscht'))location.hash='automationen'};
+  if(!neu)takt=setInterval(async()=>{try{const x=(await api('skripte')).find(y=>y.name==name);if(x&&da())pr(x)}catch{}},3000)}
 
 async function system(_,da){const S=await api('system');Z=await api('zustand');if(!da())return;const u=S.update;
   const st=u.fehler?u.fehler:!u.neueste?'Noch nicht geprüft.':u.neueste==u.version?'Das ist die neueste Version.':u.gesperrt?`${u.neueste} lief nicht sauber oder wurde zurückgenommen und bleibt gesperrt.`:`${u.neueste} ist verfügbar.`;

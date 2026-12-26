@@ -2,7 +2,7 @@
 
 Heizungssteuerung und offene Hausautomation für die CCU3 mit OpenCCU. Ein einzelnes Programm ohne Abhängigkeiten, bedient im Browser unter `http://<ccu>/addons/heim/`.
 
-Funk und Anlernen bleiben Sache der CCU. Heim ersetzt Logik und Bedienung: Zeitpläne, Fenster, Abwesenheit, Urlaub, Verlauf, Warnungen und eigene Automationen in JavaScript.
+Funk und Anlernen bleiben Sache der CCU. Heim ersetzt Logik und Bedienung: Zeitpläne, Fenster, Abwesenheit, Urlaub, Verlauf, Warnungen und eigene Regeln, beschrieben in einem Satz oder geschrieben in JavaScript. Für Regeln aus Text braucht Heim einen Claude-API-Schlüssel, der in der Oberfläche eingetragen wird und nur auf der CCU liegt.
 
 ## Neuen Code veröffentlichen
 
@@ -33,6 +33,7 @@ Heim liest zuerst nur mit. Erst „Steuerung einschalten“ in einem Raum übern
 | `ccu.go`, `xmlrpc.go` | Verbindung zu HmIP-RF, BidCos-RF und ReGa |
 | `steuerung.go` | Regelung, Fenster, Handeingriffe, Warnungen |
 | `skripte.go` | Automationen in JavaScript |
+| `regelbau.go` | Regeln aus einem Satz: Claude schreibt sie, Heim probiert sie trocken aus |
 | `verlauf.go` | Messwerte |
 | `netzwerk.go` | Geräte im Heimnetz über die FRITZ!Box (TR-064) |
 | `update.go`, `addon/start.sh` | Selbstupdate und Rücknahme |
