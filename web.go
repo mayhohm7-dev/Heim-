@@ -698,9 +698,9 @@ func (w *Web) netzwerk(get getF, post postF) {
 	})
 	post("netz-geraet", false, func(a anfrage) (any, error) {
 		var q struct {
-			MAC             string
-			Bekannt, Melden *bool
-			Loeschen        bool
+			MAC                       string
+			Bekannt, Melden, Behalten *bool
+			Loeschen                  bool
 		}
 		if err := a.lies(&q); err != nil {
 			return nil, err
@@ -717,12 +717,18 @@ func (w *Web) netzwerk(get getF, post postF) {
 		if q.Melden != nil {
 			g.Melden = *q.Melden
 		}
+		if q.Behalten != nil {
+			g.Behalten = *q.Behalten
+		}
 		if q.Loeschen {
 			delete(n.Geraete, q.MAC)
 		}
 		n.sichern()
 		z.anstossen()
 		return nil, nil
+	})
+	post("netz-aufraeumen", false, func(a anfrage) (any, error) {
+		return map[string]int{"entfernt": n.aufraeumen()}, nil
 	})
 	post("fritz", false, func(a anfrage) (any, error) {
 		var q struct {

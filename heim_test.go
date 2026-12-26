@@ -530,3 +530,21 @@ func TestNetz(t *testing.T) {
 		t.Error("Kommen", m)
 	}
 }
+
+func TestAufraeumen(t *testing.T) {
+	a := bauen(t)
+	n := neuesNetz(a.z)
+	n.uebernehmen([]NetzGeraet{{MAC: "A1", Da: true}, {MAC: "A2"}, {MAC: "A3"}, {MAC: "A4"}, {MAC: "A5"}}, a.zeit)
+	n.Geraete["A3"].Behalten, n.Geraete["A4"].Melden, n.Geraete["A5"].Bekannt = true, true, false
+	if w := n.aufraeumen(); w != 1 || n.Geraete["A2"] != nil || len(n.Geraete) != 4 {
+		t.Fatal(w, n.Geraete)
+	}
+	n.uebernehmen([]NetzGeraet{{MAC: "A1", Da: true}, {MAC: "A2"}}, a.zeit)
+	if n.Geraete["A2"] != nil {
+		t.Error("altes Gerät kommt offline zurück")
+	}
+	n.uebernehmen([]NetzGeraet{{MAC: "A1", Da: true}, {MAC: "A2", Da: true}}, a.zeit)
+	if g := n.Geraete["A2"]; g == nil || g.Bekannt {
+		t.Error("zurückgekehrtes Gerät nicht als neu gemeldet")
+	}
+}

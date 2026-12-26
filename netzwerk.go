@@ -36,16 +36,17 @@ type FritzKonfig struct {
 }
 
 type NetzGeraet struct {
-	MAC     string    `json:"mac"`
-	Name    string    `json:"name"`
-	IP      string    `json:"ip"`
-	Art     string    `json:"art"` // WLAN oder LAN
-	Gast    bool      `json:"gast"`
-	Zuerst  time.Time `json:"zuerst"`
-	Zuletzt time.Time `json:"zuletzt"`
-	Da      bool      `json:"da"`
-	Bekannt bool      `json:"bekannt"`
-	Melden  bool      `json:"melden"` // Kommen und Gehen melden
+	MAC      string    `json:"mac"`
+	Name     string    `json:"name"`
+	IP       string    `json:"ip"`
+	Art      string    `json:"art"` // WLAN oder LAN
+	Gast     bool      `json:"gast"`
+	Zuerst   time.Time `json:"zuerst"`
+	Zuletzt  time.Time `json:"zuletzt"`
+	Da       bool      `json:"da"`
+	Bekannt  bool      `json:"bekannt"`
+	Melden   bool      `json:"melden"`   // Kommen und Gehen melden
+	Behalten bool      `json:"behalten"` // beim Aufräumen verschonen
 }
 
 type Netz struct {
@@ -213,6 +214,26 @@ func (n *Netz) unbekannte() map[string]string {
 		}
 	}
 	return w
+}
+
+// aufraeumen vergisst alle bekannten Geräte, die nicht online sind. Verschont
+// bleiben markierte, beobachtete und noch nicht bestätigte Geräte. Kommt ein
+// vergessenes Gerät zurück, gilt es als neu.
+func (n *Netz) aufraeumen() int {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	weg := 0
+	for mac, g := range n.Geraete {
+		if !g.Da && g.Bekannt && !g.Behalten && !g.Melden {
+			delete(n.Geraete, mac)
+			weg++
+		}
+	}
+	if weg > 0 {
+		n.sichern()
+		log.Printf("Heimnetz: %d alte Geräte vergessen", weg)
+	}
+	return weg
 }
 
 func (n *Netz) imNetz(name string) (da, gefunden bool) {
