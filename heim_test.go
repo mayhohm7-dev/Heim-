@@ -373,3 +373,16 @@ func TestUpdate(t *testing.T) {
 		t.Error("Versionsvergleich")
 	}
 }
+
+// Geräte ohne Raum in der CCU: Der Raum heißt wie das Gerät, ohne Kanalnummer.
+func TestRaumnameOhneZuordnung(t *testing.T) {
+	a := bauen(t)
+	a.z.ccu.mu.Lock()
+	a.z.ccu.raeume = map[string][]string{}
+	a.z.ccu.kanaele[bad].Name = "Bad:4"
+	a.z.ccu.mu.Unlock()
+	a.takt()
+	if r := a.raum("Bad"); r == nil || len(r.Thermostate) != 1 || r.Thermostate[0] != bad {
+		t.Errorf("Raum Bad fehlt: %+v", a.z.k.Raeume)
+	}
+}

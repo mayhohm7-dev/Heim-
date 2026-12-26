@@ -432,10 +432,7 @@ func (z *Zentrale) raeumeVorschlagen() {
 				if !k.istThermostat() {
 					continue // Kontakt ohne Raum: im Raum selbst zuordnen
 				}
-				name = k.Name
-				if name == "" {
-					name = k.GerTyp + " " + k.Geraet
-				}
+				name = z.geraetName(k) // „Bad:4“ wird zu „Bad“
 			}
 			if durchgang == 0 && !k.istThermostat() {
 				continue
