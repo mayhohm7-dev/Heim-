@@ -53,6 +53,7 @@ type Konfig struct {
 	MeldeURL     string            `json:"meldeUrl"`
 	Update       UpdateKonfig      `json:"update"`
 	SkriptAus    map[string]bool   `json:"skriptAus"`
+	Fritz        FritzKonfig       `json:"fritz"`
 }
 
 func standardProfil() [7][]Schaltpunkt {
@@ -72,6 +73,7 @@ func neueKonfig() *Konfig {
 		Zeitzone: "Europe/Berlin", WegTemp: 17,
 		Urlaub: Urlaub{Temp: 15},
 		Update: UpdateKonfig{Repo: standardRepo, Auto: true},
+		Fritz:  FritzKonfig{An: true, Adresse: "fritz.box"},
 		Namen:  map[string]string{}, SkriptAus: map[string]bool{},
 	}
 }

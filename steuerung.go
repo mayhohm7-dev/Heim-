@@ -3,6 +3,7 @@ package main
 // Raumregelung: welche Solltemperatur gilt gerade, und kommt sie an?
 
 import (
+	"encoding/json"
 	"fmt"
 	"log"
 	"math"
@@ -65,6 +66,7 @@ type Zentrale struct {
 	verlauf   *Verlauf
 	skripte   *Skripte
 	update    *Updater
+	netz      *Netz
 	anstoss   chan struct{}
 	jetzt     func() time.Time
 	takt      time.Time
@@ -75,6 +77,12 @@ func neueZentrale(verz string, k *Konfig, c *CCU) *Zentrale {
 	z := &Zentrale{verz: verz, k: k, ccu: c, hand: map[string]*Handwert{}, raum: map[string]*raumStatus{},
 		thermo: map[string]*thermoStatus{}, warnungen: map[string]*Warnung{}, anstoss: make(chan struct{}, 1), jetzt: time.Now}
 	z.handLaden()
+	if b, err := os.ReadFile(filepath.Join(verz, "warnungen.json")); err == nil {
+		json.Unmarshal(b, &z.warnungen) // nach einem Neustart nicht alles noch einmal melden
+		if z.warnungen == nil {
+			z.warnungen = map[string]*Warnung{}
+		}
+	}
 	c.hoerer = append(c.hoerer, z.ereignis)
 	return z
 }
@@ -541,7 +549,13 @@ func (z *Zentrale) warnungenPruefen(jetzt time.Time) []string {
 			}
 		}
 	}
+	if z.netz != nil {
+		for id, t := range z.netz.unbekannte() {
+			da[id] = t
+		}
+	}
 	var neu []string
+	geaendert := false
 	for id, t := range da {
 		if z.warnungen[id] == nil {
 			z.warnungen[id] = &Warnung{ID: id, Text: t, Seit: jetzt}
@@ -551,6 +565,12 @@ func (z *Zentrale) warnungenPruefen(jetzt time.Time) []string {
 	for id := range z.warnungen {
 		if _, noch := da[id]; !noch {
 			delete(z.warnungen, id)
+			geaendert = true
+		}
+	}
+	if geaendert || len(neu) > 0 {
+		if err := speichereJSON(filepath.Join(z.verz, "warnungen.json"), z.warnungen); err != nil {
+			log.Printf("Warnungen nicht gespeichert: %v", err)
 		}
 	}
 	return neu

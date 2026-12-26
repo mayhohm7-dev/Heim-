@@ -90,11 +90,11 @@ async function start(){clearInterval(takt);$('#n').hidden=true;const s=await tu(
   <form id="f"><label class="feld"><span>Passwort${neu?', mindestens 8 Zeichen':''}</span><input type="password" id="pw" autocomplete="${neu?'new':'current'}-password" required ${neu?'minlength=8':''}></label>
   <button class="haupt">${neu?'Passwort festlegen':'Anmelden'}</button></form>`;
   $('#f').onsubmit=async e=>{e.preventDefault();if(await tu(()=>api(neu?'einrichten':'anmelden',{passwort:$('#pw').value})))start()}}
-const seiten=[['','Räume'],['geraete','Geräte'],['automationen','Automationen'],['system','System']];
+const seiten=[['','Räume'],['geraete','Geräte'],['netz','Netz'],['automationen','Regeln'],['system','System']];
 onhashchange=()=>zeige();
 async function zeige(){clearInterval(takt);const ich=++sicht,[s,id]=location.hash.slice(1).split('/');
   $('#n').innerHTML=seiten.map(([h,t])=>`<a href="#${h}" ${s==h||(s=='raum'&&!h)?'aria-current="page"':''}>${t}</a>`).join('');
-  const f={'':raeume,raum:raum,geraete:geraete,automationen:automationen,system:system}[s]||raeume;
+  const f={'':raeume,raum:raum,geraete:geraete,netz:netz,automationen:automationen,system:system}[s]||raeume;
   await tu(()=>f(decodeURIComponent(id||''),()=>ich==sicht));scrollTo(0,0)}
 function warnungen(){const w=Z.warnungen.map(x=>x.text);if(!Z.dienste.some(d=>d.verbunden))w.unshift('Die CCU3 startet noch, Geräte erscheinen gleich.');
   return w.length?`<div class="warn">${w.map(x=>`<div>${esc(x)}</div>`).join('')}</div>`:''}
@@ -183,6 +183,28 @@ async function geraete(_,da){Z=await api('zustand');const G=await api('geraete')
       const s=f.children[0],w=f.children[1],h=()=>{const m=B[s.value];w.placeholder=m.TYPE=='BOOL'||m.TYPE=='ACTION'?'true / false':m.MIN!==undefined&&m.TYPE!='STRING'?`${m.MIN} bis ${m.MAX}`:'Wert'};s.onchange=h;h();
       f.onsubmit=e=>{e.preventDefault();tu(()=>api('setze',{kanal:b.dataset.k,dp:s.value,wert:w.value}),'Gesendet')};b.replaceWith(f)}))})}
 
+const wann=t=>!t||t.startsWith('0001')?'nie':new Date(t).toLocaleString('de-DE',{dateStyle:'short',timeStyle:'short'});
+async function netz(_,da){const offen=new Set();let N,erst=true;
+  const wechselt=m=>'26AE'.includes(m[1]);
+  const zeile=g=>`<details data-m="${esc(g.mac)}" ${offen.has(g.mac)?'open':''}><summary>${esc(g.name||g.mac)} <span class="leise klein">${g.da?esc([g.gast?'Gastzugang':g.art,g.ip].filter(Boolean).join(', ')):'zuletzt '+wann(g.zuletzt)}</span></summary>
+    <p class="klein leise">Geräteadresse ${esc(g.mac)}, IP ${esc(g.ip||'unbekannt')}<br>Heim kennt es seit ${wann(g.zuerst)}${wechselt(g.mac)?'<br>Dieses Gerät nutzt eine zufällige Geräteadresse. Wechselt es sie, erscheint es noch einmal als neu.':''}</p>
+    <label class="haken"><input type="checkbox" data-w ${g.melden?'checked':''}>Melden, wenn es kommt oder geht</label><button class="text klein gefahr" data-l>Aus der Liste entfernen</button></details>`;
+  const laden=async()=>{N=await api('netz');if(!da())return;const neu=N.geraete.filter(g=>!g.bekannt),an=N.geraete.filter(g=>g.bekannt&&g.da),aus=N.geraete.filter(g=>g.bekannt&&!g.da);
+    if(erst){erst=false;$('#m').innerHTML=`<h1>Heimnetz</h1><div id="nl"></div><h2>FRITZ!Box</h2><form id="ff"><label class="haken"><input type="checkbox" id="fa" ${N.an?'checked':''}>Geräte im Heimnetz überwachen</label>
+      <label class="feld"><span>Adresse</span><input id="fd" value="${esc(N.adresse)}" autocapitalize="off" required></label>
+      <div class="zwei"><label class="feld"><span>Benutzer, falls vorhanden</span><input id="fn" value="${esc(N.nutzer)}" autocapitalize="off" autocomplete="off"></label><label class="feld"><span>Kennwort${N.passwortDa?' (hinterlegt)':', nur falls nötig'}</span><input id="fp" type="password" autocomplete="off" placeholder="${N.passwortDa?'unverändert lassen':''}"></label></div>
+      <button>FRITZ!Box speichern</button></form>`;
+      $('#ff').onsubmit=async e=>{e.preventDefault();const d={an:$('#fa').checked,adresse:$('#fd').value,nutzer:$('#fn').value};if($('#fp').value)d.passwort=$('#fp').value;if(await tu(()=>api('fritz',d),'Gespeichert, Abfrage läuft'))setTimeout(zeige,4000)}}
+    $('#nl').innerHTML=(N.fehler?`<div class="warn">${esc(N.fehler)}</div>`:'')+(!N.meldeDa?'<p>Neue Geräte siehst du nur hier. Für eine Nachricht aufs Handy trage unter <a href="#system" style="color:var(--petrol)">System</a> eine Meldeadresse ein.</p>':'')+
+      (!N.erfasst?`<p class="leise">${N.an?'Die erste Bestandsaufnahme läuft. Alles, was die FRITZ!Box jetzt schon kennt, gilt als bekannt.':'Die Überwachung ist aus.'}</p>`:`<p class="leise">${an.length+neu.filter(g=>g.da).length} Geräte online, geprüft ${wann(N.geprueft)} Uhr.</p>`)+
+      neu.map(g=>`<div class="warn"><div><b>Neu: ${esc(g.name||g.mac)}</b></div><div>${esc([g.gast?'Gastzugang':g.art,g.ip,g.mac].filter(Boolean).join(', '))}</div><div>Zuerst gesehen ${wann(g.zuerst)} Uhr</div><div style="margin-top:10px"><button data-k="${esc(g.mac)}">Kenne ich</button></div></div>`).join('')+
+      (an.length?`<h2>Online</h2>${an.map(zeile).join('')}`:'')+(aus.length?`<h2>Gerade nicht im Netz</h2>${aus.map(zeile).join('')}`:'');
+    document.querySelectorAll('[data-k]').forEach(b=>b.onclick=async()=>{if(await tu(()=>api('netz-geraet',{mac:b.dataset.k,bekannt:true}),'Als bekannt gespeichert'))laden()});
+    document.querySelectorAll('[data-m]').forEach(d=>{const m=d.dataset.m;d.ontoggle=()=>d.open?offen.add(m):offen.delete(m);
+      d.querySelector('[data-w]').onchange=e=>tu(()=>api('netz-geraet',{mac:m,melden:e.target.checked}),e.target.checked?'Kommen und Gehen wird gemeldet':'Meldung ausgeschaltet');
+      d.querySelector('[data-l]').onclick=async()=>{if(await tu(()=>api('netz-geraet',{mac:m,loeschen:true}),'Entfernt'))laden()}})};
+  await laden();takt=setInterval(()=>{if(!document.hidden)laden().catch(()=>{})},15000)}
+
 const HILFE=`wenn("Fenster Bad", "STATE", function (neu, alt) { ... });   bei jeder Meldung
 um("06:30", function () { ... }, "mo-fr");                     zur Uhrzeit
 alle(5, function () { ... });                                  alle 5 Minuten
@@ -192,13 +214,14 @@ setze("Steckdose", "STATE", true);                             Gerät schalten
 var r = raum("Bad");  r.ist  r.soll  r.ventil  r.feuchte  r.fensterOffen
 r.setze(22, 60);  r.zeitplan();                                22 Grad für 60 Minuten
 abwesend()  abwesend(true)                                     Abwesenheit
+imNetz("iPhone")                                               ist das Gerät im Heimnetz?
 melde("Text");  log("Text");                                   Handy oder Protokoll
 hole("https://...", function (text) { ... });                  Daten aus dem Netz`;
 async function automationen(name,da){const L=await api('skripte');if(!da())return;
-  if(!name){$('#m').innerHTML=`<h1>Automationen</h1><p class="leise">Eigene Regeln in JavaScript. Sie wirken sofort nach dem Speichern.</p>${L.map(s=>`<a class="raum" href="#automationen/${s.name}"><div class="kopf"><span class="name">${esc(s.name)}</span><span>${s.fehler?'Fehler':s.an?'an':'aus'}</span></div>${s.fehler?`<div class="lage" style="color:var(--warnung)">${esc(s.fehler.split('\n')[0])}</div>`:''}</a>`).join('')}<button class="haupt" id="neu" style="margin-top:12px">Neue Automation</button>`;
+  if(!name){$('#m').innerHTML=`<h1>Regeln</h1><p class="leise">Eigene Regeln in JavaScript. Sie wirken sofort nach dem Speichern.</p>${L.map(s=>`<a class="raum" href="#automationen/${s.name}"><div class="kopf"><span class="name">${esc(s.name)}</span><span>${s.fehler?'Fehler':s.an?'an':'aus'}</span></div>${s.fehler?`<div class="lage" style="color:var(--warnung)">${esc(s.fehler.split('\n')[0])}</div>`:''}</a>`).join('')}<button class="haupt" id="neu" style="margin-top:12px">Neue Regel</button>`;
     $('#neu').onclick=()=>location.hash='automationen/+';return}
   const neu=name=='+',s=neu?{name:'',inhalt:'',log:[],an:true}:L.find(x=>x.name==name);if(!s){location.hash='automationen';return}
-  $('#m').innerHTML=`<h1>${neu?'Neue Automation':esc(name)}</h1><form id="f">${neu?'<label class="feld"><span>Name, Kleinbuchstaben und Bindestriche</span><input id="na" pattern="[a-z0-9][a-z0-9\\-]*" maxlength="40" required></label>':''}
+  $('#m').innerHTML=`<h1>${neu?'Neue Regel':esc(name)}</h1><form id="f">${neu?'<label class="feld"><span>Name, Kleinbuchstaben und Bindestriche</span><input id="na" pattern="[a-z0-9][a-z0-9\\-]*" maxlength="40" required></label>':''}
   <label class="feld"><span>Code</span><textarea id="co" spellcheck="false" autocapitalize="off">${esc(s.inhalt)}</textarea></label><label class="haken"><input type="checkbox" id="an" ${s.an?'checked':''}>Eingeschaltet</label>
   <div class="reihe" style="margin:8px 0 20px"><button class="haupt">Speichern</button>${neu||s.geliefert?'':'<button type="button" id="lo" class="gefahr">Löschen</button>'}</div></form>
   ${neu?'':`<h2>Protokoll</h2><pre id="pr"></pre>`}<details><summary>Alle Befehle</summary><pre style="white-space:pre">${esc(HILFE)}</pre></details>`;
@@ -214,8 +237,8 @@ async function system(_,da){const S=await api('system');Z=await api('zustand');i
   <form id="e" style="margin-top:18px"><label class="haken"><input type="checkbox" id="au" ${u.auto?'checked':''}>Neue Versionen selbst einspielen (Prüfung alle 10 Minuten)</label>
   <label class="feld"><span>GitHub-Repo</span><input id="re" value="${esc(u.repo)}" autocapitalize="off"></label>
   <label class="feld"><span>Zugriffsschlüssel, nur bei privatem Repo${u.tokenDa?' (hinterlegt)':''}</span><input id="to" type="password" autocomplete="off" placeholder="${u.tokenDa?'unverändert lassen':''}"></label>
-  <h2>Meldungen aufs Handy</h2><p class="leise klein">Adresse eines Dienstes wie ntfy, zum Beispiel https://ntfy.sh/dein-geheimer-name. Leer lassen für keine Meldungen.</p>
-  <label class="feld"><span>Meldeadresse</span><input id="me" type="url" value="${esc(S.meldeUrl)}"></label>${S.meldeFehler?`<div class="warn">Letzte Meldung kam nicht an: ${esc(S.meldeFehler)}</div>`:''}
+  <h2>Meldungen aufs Handy</h2><p class="leise klein">Adresse eines Dienstes wie ntfy, zum Beispiel https://ntfy.sh/dein-geheimer-name. Leer lassen für keine Meldungen. Der Name in der Adresse ist wie ein Passwort: Wer ihn kennt, liest mit.</p>
+  <label class="feld"><span>Meldeadresse</span><input id="me" type="url" value="${esc(S.meldeUrl)}"></label>${S.meldeUrl?'':'<p><button type="button" id="mn">Geheime ntfy-Adresse erzeugen</button></p>'}${S.meldeFehler?`<div class="warn">Letzte Meldung kam nicht an: ${esc(S.meldeFehler)}</div>`:''}
   <div class="reihe"><button class="haupt">Einstellungen speichern</button>${S.meldeUrl?'<button type="button" id="te">Testmeldung schicken</button>':''}</div></form>
   <h2>Funkdienste</h2><table>${Z.dienste.map(d=>`<tr><td>${d.name=='HmIP-RF'?'Homematic IP':'HomeMatic (klassisch)'}</td><td>${d.verbunden?'verbunden':d.fehlt?'nicht aktiv':'keine Verbindung'}</td></tr>`).join('')}</table>
   <h2>Protokoll</h2><pre>${esc(S.log.slice().reverse().join('\n'))}</pre>
@@ -225,6 +248,7 @@ async function system(_,da){const S=await api('system');Z=await api('zustand');i
   if($('#up'))$('#up').onclick=async e=>{e.target.disabled=true;toast('Suche läuft …');const ok=await tu(()=>api('update',{}));if(ok){const n=await tu(()=>api('system'));if(n&&n.update.neueste&&n.update.neueste!=n.update.version&&!n.update.gesperrt)return warte();toast(n?.update.gesperrt?'Diese Version ist gesperrt.':'Schon aktuell.')}zeige()};
   if($('#zu'))$('#zu').onclick=async()=>{if(confirm('Zur vorigen Version wechseln? Die jetzige wird gesperrt.')&&await tu(()=>api('zurueck',{})))warte()};
   $('#e').onsubmit=async e=>{e.preventDefault();const d={repo:$('#re').value,auto:$('#au').checked,meldeUrl:$('#me').value.trim()};if($('#to').value)d.token=$('#to').value;if(await tu(()=>api('einstellungen',d),'Gespeichert'))zeige()};
+  if($('#mn'))$('#mn').onclick=()=>{$('#me').value='https://ntfy.sh/heim-'+[...crypto.getRandomValues(new Uint8Array(10))].map(b=>b.toString(16).padStart(2,'0')).join('');toast('Jetzt noch Einstellungen speichern')};
   if($('#te'))$('#te').onclick=()=>tu(()=>api('testmeldung',{}),'Verschickt');
   $('#pf').onsubmit=async e=>{e.preventDefault();if(await tu(()=>api('passwort',{alt:$('#pa').value,neu:$('#pn').value}),'Passwort geändert'))e.target.reset()};
   $('#ab').onclick=async()=>{await tu(()=>api('abmelden',{}));start()}}

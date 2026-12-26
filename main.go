@@ -108,6 +108,7 @@ func main() {
 			os.Exit(codeNeustart)
 		})
 	}
+	z.netz = neuesNetz(z)
 	z.skripte.neuStarten()
 
 	go func() {
@@ -121,6 +122,7 @@ func main() {
 	go c.lauf()
 	go z.lauf()
 	go z.skripte.uhrLauf()
+	go z.netz.lauf()
 	go z.update.bestaetigen("http://" + *web + pfad + "api/lebt")
 	if *basis != "" {
 		go z.update.lauf()

@@ -182,6 +182,7 @@ func (w *Web) handler() http.Handler {
 	w.heizung(get, post)
 	w.geraete(get, post)
 	w.system(get, post)
+	w.netzwerk(get, post)
 	return m
 }
 
@@ -680,5 +681,73 @@ func (w *Web) system(get getF, post postF) {
 			return nil, errors.New("Es ist keine Meldeadresse eingetragen.")
 		}
 		return nil, z.melde(u, "Testmeldung von der CCU3")
+	})
+}
+
+func (w *Web) netzwerk(get getF, post postF) {
+	z, n := w.z, w.z.netz
+	get("netz", func(url.Values) (any, error) {
+		l := n.liste()
+		z.mu.Lock()
+		f, meldeDa := z.k.Fritz, z.k.MeldeURL != ""
+		z.mu.Unlock()
+		n.mu.Lock()
+		defer n.mu.Unlock()
+		return map[string]any{"geraete": l, "fehler": n.fehler, "geprueft": n.geprueft, "erfasst": n.Erfasst, "meldeDa": meldeDa,
+			"an": f.An, "adresse": f.Adresse, "nutzer": f.Nutzer, "passwortDa": f.Passwort != ""}, nil
+	})
+	post("netz-geraet", false, func(a anfrage) (any, error) {
+		var q struct {
+			MAC             string
+			Bekannt, Melden *bool
+			Loeschen        bool
+		}
+		if err := a.lies(&q); err != nil {
+			return nil, err
+		}
+		n.mu.Lock()
+		defer n.mu.Unlock()
+		g := n.Geraete[q.MAC]
+		if g == nil {
+			return nil, errors.New("Dieses Gerät ist nicht mehr in der Liste.")
+		}
+		if q.Bekannt != nil {
+			g.Bekannt = *q.Bekannt
+		}
+		if q.Melden != nil {
+			g.Melden = *q.Melden
+		}
+		if q.Loeschen {
+			delete(n.Geraete, q.MAC)
+		}
+		n.sichern()
+		z.anstossen()
+		return nil, nil
+	})
+	post("fritz", false, func(a anfrage) (any, error) {
+		var q struct {
+			An              bool
+			Adresse, Nutzer string
+			Passwort        *string
+		}
+		if err := a.lies(&q); err != nil {
+			return nil, err
+		}
+		q.Adresse = strings.TrimSuffix(strings.TrimPrefix(strings.TrimSpace(q.Adresse), "http://"), "/")
+		if !fritzAdresse.MatchString(q.Adresse) {
+			return nil, errors.New("Die Adresse bitte wie fritz.box oder 192.168.178.1 eingeben.")
+		}
+		z.mu.Lock()
+		defer z.mu.Unlock()
+		f := &z.k.Fritz
+		if q.Adresse != f.Adresse && q.Passwort == nil {
+			f.Passwort = "" // Kennwort nie ungefragt an ein anderes Gerät schicken
+		}
+		f.An, f.Adresse, f.Nutzer = q.An, q.Adresse, strings.TrimSpace(q.Nutzer)
+		if q.Passwort != nil {
+			f.Passwort = *q.Passwort
+		}
+		n.sofort()
+		return nil, z.speichern()
 	})
 }

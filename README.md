@@ -34,6 +34,7 @@ Heim liest zuerst nur mit. Erst „Steuerung einschalten“ in einem Raum übern
 | `steuerung.go` | Regelung, Fenster, Handeingriffe, Warnungen |
 | `skripte.go` | Automationen in JavaScript |
 | `verlauf.go` | Messwerte |
+| `netzwerk.go` | Geräte im Heimnetz über die FRITZ!Box (TR-064) |
 | `update.go`, `addon/start.sh` | Selbstupdate und Rücknahme |
 | `web.go`, `web/index.html` | Oberfläche |
 | `simulation.go` | nachgebaute Geräte für Tests |

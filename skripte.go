@@ -398,6 +398,13 @@ func (k *Skript) start(z *Zentrale) {
 		}
 		return z.k.Weg
 	})
+	vm.Set("imNetz", func(name string) bool {
+		da, gefunden := z.netz.imNetz(name)
+		if !gefunden {
+			wirf("Netzgerät „%s“ nicht gefunden", name)
+		}
+		return da
+	})
 	vm.Set("melde", func(t string) {
 		bremse()
 		k.notiz("Meldung: " + t)

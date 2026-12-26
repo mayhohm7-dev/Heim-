@@ -3,15 +3,19 @@
 package main
 
 import (
+	"crypto/md5"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -270,6 +274,7 @@ func TestWeb(t *testing.T) {
 	a.z.verlauf = neuerVerlauf(t.TempDir())
 	a.z.skripte = &Skripte{z: a.z}
 	a.z.update = &Updater{z: a.z}
+	a.z.netz = neuesNetz(a.z)
 	s := httptest.NewServer(neuesWeb(a.z, &Logbuch{}).handler())
 	defer s.Close()
 	var keks *http.Cookie
@@ -404,5 +409,124 @@ func TestUnerreichbar(t *testing.T) {
 	v.puffer = []Punkt{{Z: time.Now().Unix(), R: r.ID, I: &null}, {Z: time.Now().Unix(), R: r.ID, I: &warm}}
 	if p := v.lesen(r.ID, 24); len(p) != 1 || *p[0].I != 20 {
 		t.Error("Nullwert im Verlauf", p)
+	}
+}
+
+func fritzNachbau(t *testing.T, passwort string, hosts *[]NetzGeraet) string {
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/liste.lua" {
+			fmt.Fprint(w, "<List>")
+			for _, h := range *hosts {
+				n := 0
+				if h.Da {
+					n = 1
+				}
+				fmt.Fprintf(w, "<Item><IPAddress>%s</IPAddress><MACAddress>%s</MACAddress><Active>%d</Active><HostName>x</HostName><InterfaceType>802.11</InterfaceType><X_AVM-DE_FriendlyName>%s</X_AVM-DE_FriendlyName><X_AVM-DE_Guest>0</X_AVM-DE_Guest></Item>", h.IP, h.MAC, n, h.Name)
+			}
+			fmt.Fprint(w, "</List>")
+			return
+		}
+		aktion := strings.Trim(r.Header.Get("SOAPACTION"), `"`)
+		aktion = aktion[strings.Index(aktion, "#")+1:]
+		if passwort != "" && aktion != "X_AVM-DE_GetUserList" {
+			f := &fritz{nutzer: "fritz1234", passwort: passwort, realm: "HTTPS Access", nonce: "ABC", qop: true}
+			feld := map[string]string{}
+			for _, m := range digestFeld.FindAllStringSubmatch(r.Header.Get("Authorization"), -1) {
+				feld[m[1]] = m[2]
+			}
+			h := func(s string) string { x := md5.Sum([]byte(s)); return hex.EncodeToString(x[:]) }
+			soll := h(h(f.nutzer+":"+f.realm+":"+f.passwort) + ":ABC:" + feld["nc"] + ":" + feld["cnonce"] + ":auth:" + h("POST:"+r.URL.Path))
+			if feld["response"] != soll || feld["username"] != f.nutzer {
+				w.Header().Set("WWW-Authenticate", `Digest realm="HTTPS Access",nonce="ABC",algorithm=MD5,qop="auth"`)
+				w.WriteHeader(401)
+				return
+			}
+		}
+		b, _ := io.ReadAll(r.Body)
+		aus := ""
+		switch aktion {
+		case "GetHostNumberOfEntries":
+			aus = fmt.Sprintf("<NewHostNumberOfEntries>%d</NewHostNumberOfEntries>", len(*hosts))
+		case "GetGenericHostEntry":
+			i, _ := strconv.Atoi(soapFelder(b)["NewIndex"])
+			h, n := (*hosts)[i], 0
+			if h.Da {
+				n = 1
+			}
+			aus = fmt.Sprintf("<NewIPAddress>%s</NewIPAddress><NewMACAddress>%s</NewMACAddress><NewInterfaceType>802.11</NewInterfaceType><NewActive>%d</NewActive><NewHostName>%s</NewHostName>", h.IP, h.MAC, n, h.Name)
+		case "X_AVM-DE_GetHostListPath":
+			aus = "<NewX_AVM-DE_HostListPath>/liste.lua?sid=1</NewX_AVM-DE_HostListPath>"
+		case "X_AVM-DE_GetUserList":
+			aus = "<NewX_AVM-DE_UserList>&lt;List&gt;&lt;Username last_user=&quot;1&quot;&gt;fritz1234&lt;/Username&gt;&lt;/List&gt;</NewX_AVM-DE_UserList>"
+		}
+		fmt.Fprintf(w, `<?xml version="1.0"?><s:Envelope xmlns:s="x"><s:Body><u:%sResponse xmlns:u="y">%s</u:%sResponse></s:Body></s:Envelope>`, aktion, aus, aktion)
+	}))
+	t.Cleanup(s.Close)
+	return strings.TrimPrefix(s.URL, "http://")
+}
+
+func TestNetz(t *testing.T) {
+	a := bauen(t)
+	n := neuesNetz(a.z)
+	a.z.netz = n
+	hosts := []NetzGeraet{{MAC: "AA:00:00:00:00:01", Name: "Handy", IP: "192.168.178.5", Da: true}, {MAC: "AA:00:00:00:00:02", Name: "Alt"}, {Name: "VPN", Da: true}}
+	offen, geschuetzt := fritzNachbau(t, "", &hosts), fritzNachbau(t, "geheim", &hosts)
+	if _, err := fritzGeraete(FritzKonfig{Adresse: geschuetzt}); !errors.Is(err, errFritzAnmeldung) {
+		t.Error("Anmeldung nicht verlangt", err)
+	}
+	if _, err := fritzGeraete(FritzKonfig{Adresse: geschuetzt, Passwort: "falsch"}); !errors.Is(err, errFritzAnmeldung) {
+		t.Error("falsches Kennwort", err)
+	}
+	if l, err := fritzGeraete(FritzKonfig{Adresse: geschuetzt, Passwort: "geheim"}); err != nil || len(l) != 3 || l[0].Name != "Handy" || !l[0].Da || l[0].Art != "WLAN" {
+		t.Error("mit Kennwort", l, err)
+	}
+	lesen := func() []string {
+		t.Helper()
+		l, err := fritzGeraete(FritzKonfig{Adresse: offen})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return n.uebernehmen(l, a.zeit)
+	}
+	lesen()
+	if len(n.Geraete) != 2 || len(n.unbekannte()) != 0 {
+		t.Fatal("Bestandsaufnahme", n.Geraete)
+	}
+	hosts = append(hosts, NetzGeraet{MAC: "aa:00:00:00:00:03", Name: "Fremd", IP: "192.168.178.9", Da: true})
+	lesen()
+	a.takt()
+	w := a.z.warnungen["netz/AA:00:00:00:00:03"]
+	if w == nil || w.Text != "Neues Gerät im Heimnetz: Fremd (WLAN, 192.168.178.9)" {
+		t.Fatal("neues Gerät nicht gemeldet", w)
+	}
+	// Neustart: gleiche Warnung nicht noch einmal als neu behandeln
+	z2 := neueZentrale(a.z.verz, a.z.k, a.z.ccu)
+	z2.netz = neuesNetz(z2)
+	z2.mu.Lock()
+	neu := z2.warnungenPruefen(a.zeit)
+	z2.mu.Unlock()
+	for _, x := range neu {
+		if strings.Contains(x, "Fremd") {
+			t.Error("nach Neustart doppelt gemeldet")
+		}
+	}
+	n.Geraete["AA:00:00:00:00:03"].Bekannt = true
+	a.takt()
+	if a.z.warnungen["netz/AA:00:00:00:00:03"] != nil {
+		t.Error("Warnung bleibt trotz Bestätigung")
+	}
+	n.Geraete["AA:00:00:00:00:01"].Melden = true
+	hosts[0].Da = false
+	a.zeit = a.zeit.Add(5 * time.Minute)
+	if m := lesen(); len(m) != 0 {
+		t.Error("zu früh abgemeldet", m)
+	}
+	a.zeit = a.zeit.Add(6 * time.Minute)
+	if m := lesen(); len(m) != 1 || m[0] != "Handy ist nicht mehr im Heimnetz" {
+		t.Error("Gehen", m)
+	}
+	hosts[0].Da = true
+	if m := lesen(); len(m) != 1 || m[0] != "Handy ist jetzt im Heimnetz" {
+		t.Error("Kommen", m)
 	}
 }
