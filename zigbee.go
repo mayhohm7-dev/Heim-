@@ -7,6 +7,7 @@ package main
 
 import (
 	"bytes"
+	_ "embed"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -22,6 +23,9 @@ import (
 	"sync"
 	"time"
 )
+
+//go:embed addon/redmatic-ablauf.json
+var ablaufVorlage string
 
 const anlernDauer = 4 * time.Minute
 
@@ -49,6 +53,7 @@ type Zigbee struct {
 	st       struct {
 		Dosen  map[string]*Steckdose `json:"dosen"`
 		Zwecke []string              `json:"zwecke"` // auch die, die gerade nirgends hängen
+		Ablauf string                `json:"ablauf"` // Kennung des Ablaufs, den Heim in RedMatic angelegt hat
 	}
 }
 
@@ -132,7 +137,69 @@ func (b *Zigbee) stickRuf(methode, was, mehr string, daten, ziel any) error {
 	return err
 }
 
+// ablaufAnlegen fügt RedMatic einmalig den Ablauf hinzu, der die Meldungen des
+// Sticks an Heim weiterleitet. Bestehende Abläufe bleiben unberührt. Löscht der
+// Nutzer ihn später, legt Heim ihn nicht wieder an.
+func (b *Zigbee) ablaufAnlegen() error {
+	b.mu.Lock()
+	fertig := b.st.Ablauf != ""
+	b.mu.Unlock()
+	if fertig {
+		return nil
+	}
+	if err := b.stickRuf("GET", "status", "", nil, nil); err != nil && !strings.Contains(err.Error(), "nicht lesbar") {
+		return err
+	}
+	var alle []map[string]any
+	if err := b.ruf("GET", "flows", nil, &alle); err != nil {
+		return err
+	}
+	kennung := ""
+	for _, n := range alle {
+		if u, _ := n["url"].(string); strings.HasSuffix(u, ":2181/zigbee") {
+			kennung, _ = n["z"].(string)
+		}
+	}
+	if kennung == "" {
+		if err := speichereJSON(filepath.Join(b.z.verz, "redmatic-sicherung.json"), alle); err != nil {
+			return err
+		}
+		b.mu.Lock()
+		stick := b.stick
+		b.mu.Unlock()
+		t := strings.ReplaceAll(ablaufVorlage, "STICK", stick)
+		for _, n := range []string{"e1", "e2", "e3"} {
+			t = strings.ReplaceAll(t, `"`+n+`"`, `"`+zufall(4)+"."+zufall(3)+`"`)
+		}
+		var antwort struct{ ID string }
+		if err := b.ruf("POST", "flow", json.RawMessage(t), &antwort); err != nil {
+			return err
+		}
+		if kennung = antwort.ID; kennung == "" {
+			return errors.New("RedMatic hat den Ablauf nicht angelegt.")
+		}
+		log.Print("Zigbee: Ablauf „Heim“ in RedMatic angelegt")
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.st.Ablauf = kennung
+	b.sichern()
+	return nil
+}
+
 func (b *Zigbee) lauf() {
+	go func() {
+		for i := 0; i < 20; i++ { // RedMatic braucht nach einem Neustart der CCU einige Minuten
+			time.Sleep(30 * time.Second)
+			err := b.ablaufAnlegen()
+			if err == nil {
+				return
+			}
+			if i == 19 {
+				log.Printf("Zigbee: Ablauf in RedMatic fehlt: %v", err)
+			}
+		}
+	}()
 	time.Sleep(5 * time.Second)
 	var j struct{ Permit bool }
 	if b.stickRuf("GET", "joinPermitted", "", nil, &j) == nil && j.Permit {
