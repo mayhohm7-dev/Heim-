@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="de"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>Heim</title><link rel="manifest" href="manifest.json"><meta name="theme-color" content="#eef1f0">
+<title>Heim</title><link rel="manifest" href="manifest.json"><meta name="theme-color" content="#eef1f0" media="(prefers-color-scheme:light)"><meta name="theme-color" content="#142023" media="(prefers-color-scheme:dark)"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="Heim"><link rel="apple-touch-icon" href="icon.png">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230f5c63'/%3E%3Cpath d='M8 9v14M14 9v14M20 9v14M26 9v14' transform='translate(-1 0)' stroke='%23f0b24a' stroke-width='3.4' stroke-linecap='round'/%3E%3C/svg%3E">
 <style>
 :root{--grund:#eef1f0;--blatt:#fff;--tinte:#1b292d;--leise:#566a70;--linie:#d3dcdb;--petrol:#0f5c63;--aufpetrol:#fff;--warnung:#a63a14;--warngrund:#fbe6dc;color-scheme:light}
@@ -20,7 +20,7 @@ button.gefahr{color:var(--warnung)}button:disabled{opacity:.5}
 :focus-visible{outline:3px solid var(--petrol);outline-offset:2px}
 input,select,textarea{width:100%;min-height:44px;padding:8px 10px;border:1px solid var(--linie);border-radius:6px;background:var(--blatt)}
 input[type=checkbox]{width:22px;height:22px;min-height:0;accent-color:var(--petrol);flex:none}
-textarea{font:14px/1.5 ui-monospace,Menlo,Consolas,monospace;min-height:300px;white-space:pre;overflow:auto}
+textarea{font:16px/1.45 ui-monospace,Menlo,Consolas,monospace;min-height:300px;white-space:pre;overflow:auto}
 label.feld{display:block;margin:0 0 14px}label.feld>span{display:block;font-size:14px;color:var(--leise);margin-bottom:4px}
 label.haken{display:flex;gap:12px;align-items:center;min-height:44px;padding:4px 0}
 .reihe{display:flex;gap:10px;flex-wrap:wrap;align-items:center}.zwei{display:grid;grid-template-columns:1fr 1fr;gap:10px}
@@ -52,6 +52,13 @@ pre{background:var(--blatt);border:1px solid var(--linie);border-radius:6px;padd
 #toast:empty{display:none}svg text{fill:var(--leise);font-size:11px}
 textarea.satz{font:inherit;min-height:104px;white-space:pre-wrap;resize:vertical}
 .entwurf{border-left:4px solid var(--petrol);padding:2px 0 2px 16px;margin:0 0 20px}.entwurf h2{margin:0 0 6px}
+.zwei>button{padding:8px 6px}
+.kacheln{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px;margin:0 0 22px}
+.kachel{display:flex;min-width:0;background:var(--blatt);border:1px solid var(--linie);border-radius:6px}
+.kachel button{flex:1;min-width:0;min-height:76px;padding:10px 0 10px 12px;border:0;background:none;text-align:left;font-weight:400;touch-action:manipulation}
+.kachel b{display:block;font-weight:600;line-height:1.2;margin-bottom:3px;overflow-wrap:anywhere;hyphens:auto;-webkit-hyphens:auto}.kachel span{font-size:14px;color:var(--leise)}
+.kachel a{flex:none;width:40px;display:grid;place-items:center;font-size:20px;color:var(--leise);text-decoration:none}
+.kachel.an{background:var(--petrol);border-color:var(--petrol)}.kachel.an button,.kachel.an a,.kachel.an span{color:var(--aufpetrol)}
 .legende{display:flex;gap:16px;font-size:14px;color:var(--leise);flex-wrap:wrap}.legende span::before{content:"";display:inline-block;width:14px;height:3px;margin-right:6px;vertical-align:middle;background:var(--f)}
 </style></head><body><main id="m"></main><nav id="n" hidden></nav><div id="toast" role="status"></div>
 <script>
@@ -94,7 +101,7 @@ async function start(){clearInterval(takt);$('#n').hidden=true;const s=await tu(
   $('#f').onsubmit=async e=>{e.preventDefault();if(await tu(()=>api(neu?'einrichten':'anmelden',{passwort:$('#pw').value})))start()}}
 const seiten=[['','Räume'],['geraete','Geräte'],['netz','Netz'],['automationen','Regeln'],['system','System']];
 onhashchange=()=>zeige();
-async function zeige(){clearInterval(takt);const ich=++sicht,[s,id]=location.hash.slice(1).split('/');
+async function zeige(){clearInterval(takt);document.onvisibilitychange=null;const ich=++sicht,[s,id]=location.hash.slice(1).split('/');
   $('#n').innerHTML=seiten.map(([h,t])=>`<a href="#${h}" ${s==h||((s=='raum'||s=='licht'||s=='steckdose')&&!h)?'aria-current="page"':''}>${t}</a>`).join('');
   const f={'':raeume,raum:raum,geraete:geraete,netz:netz,licht:licht,steckdose:steckdose,automationen:automationen,system:system}[s]||raeume;
   await tu(()=>f(decodeURIComponent(id||''),()=>ich==sicht));scrollTo(0,0)}
@@ -102,27 +109,30 @@ function warnungen(){const w=Z.warnungen.map(x=>x.text);if(!Z.dienste.some(d=>d.
   return w.length?`<div class="warn">${w.map(x=>`<div>${esc(x)}</div>`).join('')}</div>`:''}
 
 async function raeume(_,da){Z=await api('zustand');let[L,D]=await Promise.all([api('licht').then(x=>x.lampen),api('steckdosen').then(x=>x.dosen)]);if(!da())return;
-  const u=Z.urlaub,mal=()=>{const j=jetztMin(),d=heute();
-    $('#liste').innerHTML=warnungen()+(Z.raeume.length?Z.raeume.map(r=>`<a class="raum" href="#raum/${r.id}"><div class="kopf"><span class="name">${esc(r.name)}</span><span class="ist">${grad(r.ist)}<small> °C</small></span></div>
-    <div class="lage">${lage(r)}</div>${band(r.profil,d,j,!r.aktiv||Z.heizungAus)}</a>`).join(''):'<p>Noch keine Thermostate gefunden. Lerne sie in der CCU-Oberfläche an, sie erscheinen dann hier von selbst.</p>')+lichtListe(L)+dosenListe(D);
-    document.querySelectorAll('[data-d]').forEach(b=>b.onclick=async()=>{const d=D.find(x=>x.id==b.dataset.d);b.disabled=true;if(await tu(()=>api('steckdose',{id:d.id,an:!d.an}))){d.an=!d.an;d.stumm=false}if(da())mal()});
-    document.querySelectorAll('[data-s]').forEach(b=>b.onclick=async()=>{const l=L.find(x=>x.id==b.dataset.s);if(await tu(()=>api('licht',{id:l.id,an:!l.an}))){l.an=!l.an;mal()}})};
+  let steht='';const u=Z.urlaub,mal=()=>{const j=jetztMin(),d=heute();
+    const neu=warnungen()+schalter(L,D)+(Z.raeume.length?Z.raeume.map(r=>`<a class="raum" href="#raum/${r.id}"><div class="kopf"><span class="name">${esc(r.name)}</span><span class="ist">${grad(r.ist)}<small> °C</small></span></div>
+    <div class="lage">${lage(r)}</div>${band(r.profil,d,j,!r.aktiv||Z.heizungAus)}</a>`).join(''):'<p>Noch keine Thermostate gefunden. Lerne sie in der CCU-Oberfläche an, sie erscheinen dann hier von selbst.</p>');
+    if(neu!=steht)$('#liste').innerHTML=steht=neu}; // nur bei Änderung, sonst geht ein Tippen verloren
+  const frisch=async()=>{if(document.hidden||!da())return;try{const[n,l,d]=await Promise.all([api('zustand'),api('licht'),api('steckdosen')]);if(da()&&!document.querySelector('[data-k]:disabled')){Z=n;L=l.lampen;D=d.dosen;mal()}}catch{}};
   $('#m').innerHTML=`<h1>${Z.heizungAus?'Heizung ist aus':Z.weg?'Niemand zu Hause':'Räume'}</h1>
-  <div class="reihe" style="margin-bottom:18px"><button id="weg" class="${Z.weg?'haupt':''}">${Z.weg?'Wieder zu Hause':'Wir gehen weg'}</button><button id="mehr" aria-expanded="false">Urlaub und Sommer</button></div>
+  <div class="zwei" style="margin-bottom:18px"><button id="weg" class="${Z.weg?'haupt':''}">${Z.weg?'Wieder zu Hause':'Wir gehen weg'}</button><button id="mehr" aria-expanded="false">Urlaub, Sommer</button></div>
   <form id="modus" hidden><label class="feld"><span>Temperatur, wenn niemand da ist (°C)</span><input type="number" id="wt" min="5" max="30" step="0.5" value="${Z.wegTemp}"></label>
   <div class="zwei"><label class="feld"><span>Urlaub von</span><input type="datetime-local" id="uv" value="${esc(u.von)}"></label><label class="feld"><span>Urlaub bis</span><input type="datetime-local" id="ub" value="${esc(u.bis)}"></label></div>
   <label class="feld"><span>Temperatur im Urlaub (°C)</span><input type="number" id="ut" min="5" max="30" step="0.5" value="${u.temp}"></label>
   <label class="haken"><input type="checkbox" id="ha" ${Z.heizungAus?'checked':''}>Heizung aus, nur Frostschutz bei 5 °C</label>
   <button class="haupt" style="margin:8px 0 24px">Speichern</button></form><div id="liste"></div>`;
+  $('#liste').onclick=async e=>{const b=e.target.closest('[data-k]');if(!b)return;const k=b.dataset.k,x=(k=='licht'?L:D).find(y=>y.id==b.dataset.id);b.disabled=true;
+    if(await tu(()=>api(k,{id:x.id,an:!x.an}))){x.an=!x.an;x.stumm=false}if(da()){steht='';mal()}};
   mal();$('#weg').onclick=async()=>{if(await tu(()=>api('modus',{weg:!Z.weg})))setTimeout(zeige,300)};
   $('#mehr').onclick=e=>{const f=$('#modus');f.hidden=!f.hidden;e.target.setAttribute('aria-expanded',!f.hidden)};
   $('#modus').onsubmit=async e=>{e.preventDefault();if(await tu(()=>api('modus',{wegTemp:+$('#wt').value,heizungAus:$('#ha').checked,urlaub:{von:$('#uv').value,bis:$('#ub').value,temp:+$('#ut').value}}),'Gespeichert'))setTimeout(zeige,300)};
-  takt=setInterval(async()=>{if(document.hidden)return;try{const[n,l,d]=await Promise.all([api('zustand'),api('licht'),api('steckdosen')]);if(da()&&!document.querySelector('[data-d]:disabled')){Z=n;L=l.lampen;D=d.dosen;mal()}}catch{}},4000)}
+  takt=setInterval(frisch,4000);document.onvisibilitychange=frisch}
 
 const stumm=l=>Date.now()-new Date(l.gemeldet)>100000;
 const lichtLage=l=>stumm(l)?'antwortet nicht':l.an?`an, ${l.hell} %`:'aus';
-function lichtListe(L){return L.length?`<h2 style="margin-top:36px">Licht</h2>`+L.map(l=>`<div class="raum" style="padding:12px 0;display:flex;justify-content:space-between;align-items:center;gap:12px"><a href="#licht/${encodeURIComponent(l.id)}" style="color:inherit;text-decoration:none;flex:1;min-width:0"><span class="name">${esc(l.name)}</span><br><span class="leise">${lichtLage(l)}</span></a><button data-s="${esc(l.id)}" class="${l.an?'haupt':''}" aria-pressed="${l.an}">${l.an?'Ausschalten':'Einschalten'}</button></div>`).join(''):''}
-function dosenListe(D){return D.length?`<h2 style="margin-top:36px">Steckdosen</h2>`+D.map(d=>`<div class="raum" style="padding:12px 0;display:flex;justify-content:space-between;align-items:center;gap:12px"><a href="#steckdose/${encodeURIComponent(d.id)}" style="color:inherit;text-decoration:none;flex:1;min-width:0"><span class="name">${esc(d.zweck||d.name)}</span><br><span class="leise">${d.zweck?esc(d.name)+', ':'frei, '}${d.stumm?'antwortet nicht':d.an?'an':'aus'}</span></a><button data-d="${esc(d.id)}" class="${d.an?'haupt':''}" aria-pressed="${d.an}">${d.an?'Ausschalten':'Einschalten'}</button></div>`).join(''):''}
+// Tippfläche schaltet, der schmale Streifen rechts öffnet die Einstellungen.
+function kachel(art,id,name,lage,an,ziel){return`<div class="kachel${an?' an':''}"><button data-k="${art}" data-id="${esc(id)}" aria-pressed="${an}"><b>${esc(name)}</b><span>${lage}</span></button><a href="#${ziel}/${encodeURIComponent(id)}" aria-label="${esc(name)} einstellen">⋮</a></div>`}
+function schalter(L,D){const d=[...D].sort((a,b)=>!a.zweck-!b.zweck);return L.length+D.length?`<div class="kacheln">${L.map(l=>kachel('licht',l.id,l.name,lichtLage(l),l.an&&!stumm(l),'licht')).join('')}${d.map(x=>kachel('steckdose',x.id,x.zweck||x.name,x.stumm?'antwortet nicht':(x.an?'an':'aus')+(x.zweck?'':', frei'),x.an&&!x.stumm,'steckdose')).join('')}</div>`:''}
 async function steckdose(id,da){const S=await api('steckdosen'),d=S.dosen.find(x=>x.id==id);if(!da())return;if(!d){location.hash='';return}
   const ungenutzt=S.zwecke.filter(z=>!S.dosen.some(x=>x.zweck==z));
   $('#m').innerHTML=`<h1>${esc(d.name)}</h1><p class="leise">${d.stumm?'Antwortet nicht. Steckt sie und hat sie Empfang?':d.an?'Eingeschaltet':'Ausgeschaltet'}</p>

@@ -21,6 +21,9 @@ import (
 	"time"
 )
 
+//go:embed web/icon.png
+var symbol []byte
+
 //go:embed web/index.html
 var seite []byte
 
@@ -130,7 +133,13 @@ func (w *Web) handler() http.Handler {
 		antwort(rw, map[string]any{"einrichten": neu, "angemeldet": w.angemeldet(r)})
 	})
 	m.HandleFunc("GET "+pfad+"manifest.json", func(rw http.ResponseWriter, r *http.Request) {
-		antwort(rw, map[string]any{"name": "Heim", "short_name": "Heim", "start_url": pfad, "display": "standalone", "background_color": "#eef1f0", "theme_color": "#eef1f0"})
+		antwort(rw, map[string]any{"name": "Heim", "short_name": "Heim", "start_url": pfad, "display": "standalone", "background_color": "#eef1f0", "theme_color": "#eef1f0",
+			"icons": []any{map[string]any{"src": "icon.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable"}}})
+	})
+	m.HandleFunc("GET "+pfad+"icon.png", func(rw http.ResponseWriter, r *http.Request) {
+		rw.Header().Set("Content-Type", "image/png")
+		rw.Header().Set("Cache-Control", "max-age=86400")
+		rw.Write(symbol)
 	})
 	post := func(name string, offen bool, f func(anfrage) (any, error)) {
 		m.HandleFunc("POST "+pfad+"api/"+name, func(rw http.ResponseWriter, r *http.Request) {

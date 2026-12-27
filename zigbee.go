@@ -136,8 +136,11 @@ func (b *Zigbee) lauf() {
 	time.Sleep(5 * time.Second)
 	var j struct{ Permit bool }
 	if b.stickRuf("GET", "joinPermitted", "", nil, &j) == nil && j.Permit {
-		b.schliessen() // blieb nach einem Neustart offen
+		b.mu.Lock()
+		b.anlernen = time.Now().Add(anlernDauer) // Neustart mitten im Anlernen: weitermachen
+		b.mu.Unlock()
 	}
+	b.erkennen()
 	for {
 		b.runde()
 		time.Sleep(5 * time.Second)
