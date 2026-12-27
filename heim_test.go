@@ -279,6 +279,7 @@ func TestWeb(t *testing.T) {
 	a.z.netz = neuesNetz(a.z)
 	a.z.govee = neuesGovee(a.z)
 	a.z.regelbau = neuerRegelbau(a.z)
+	a.z.zigbee = neuesZigbee(a.z)
 	s := httptest.NewServer(neuesWeb(a.z, &Logbuch{}).handler())
 	defer s.Close()
 	var keks *http.Cookie
@@ -684,6 +685,7 @@ func TestRegelbau(t *testing.T) {
 	a := bauen(t)
 	a.takt()
 	a.z.netz, a.z.govee, a.z.skripte = neuesNetz(a.z), neuesGovee(a.z), &Skripte{z: a.z}
+	a.z.zigbee = neuesZigbee(a.z)
 	a.z.govee.lampen["x"] = &Lampe{ID: "x", Name: "kueche-led"}
 	b := neuerRegelbau(a.z)
 	a.z.regelbau = b
@@ -862,5 +864,122 @@ func TestYeelight(t *testing.T) {
 	time.Sleep(20 * time.Millisecond)
 	if g.stelle(l[0].ID, LichtBefehl{An: &nein}) == nil {
 		t.Error("tote Lampe meldet Erfolg")
+	}
+}
+
+func TestSteckdosen(t *testing.T) {
+	a := bauen(t)
+	a.z.netz, a.z.govee, a.z.skripte = neuesNetz(a.z), neuesGovee(a.z), &Skripte{z: a.z}
+	b := neuesZigbee(a.z)
+	a.z.zigbee = b
+	var mu sync.Mutex
+	an, offen, taub := map[string]int{}, false, map[string]bool{}
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		if r.URL.Path != "/flows" && r.URL.Query().Get("id") != "stick" {
+			w.WriteHeader(500)
+			fmt.Fprint(w, "Unknown Herdsman ID")
+			return
+		}
+		switch r.URL.Path {
+		case "/flows":
+			fmt.Fprint(w, `[{"id":"a","type":"tab"},{"id":"stick","type":"zigbee-shepherd"}]`)
+		case "/zigbee-shepherd/join":
+			offen = r.URL.Query().Get("permit") == "true"
+		case "/zigbee-shepherd/devices":
+			fmt.Fprint(w, `[{"ieeeAddr":"0x0","type":"Coordinator","interviewCompleted":true},
+{"ieeeAddr":"0x9","type":"Router","modelID":"TS0502A","interviewCompleted":true,"endpoints":[{"ID":1,"inputClusters":[0,6,8,768]}]},
+{"ieeeAddr":"0x1","type":"Router","modelID":"Plug Z3","interviewCompleted":true,"endpoints":[{"ID":1,"inputClusters":[0,3,4,5,6]}]},
+{"ieeeAddr":"0x2","type":"Router","modelID":"Plug Z3","interviewCompleted":true,"endpoints":[{"ID":3,"inputClusters":[0,6]}]},
+{"ieeeAddr":"0x3","type":"Router","interviewCompleted":false,"endpoints":[]}]`)
+		case "/zigbee-shepherd/cmd":
+			var h struct{ Cmd string }
+			var q struct {
+				CmdType, IeeeAddr, Cid, Cmd string
+				Ep                          int
+			}
+			json.NewDecoder(r.Body).Decode(&h)
+			json.Unmarshal([]byte(h.Cmd), &q)
+			if taub[q.IeeeAddr] || q.Cid != "genOnOff" || q.Ep != map[string]int{"0x1": 1, "0x2": 3}[q.IeeeAddr] {
+				w.WriteHeader(500)
+				fmt.Fprint(w, "Timeout")
+				return
+			}
+			if q.CmdType == "read" {
+				fmt.Fprintf(w, `{"onOff":%d}`, an[q.IeeeAddr])
+				return
+			}
+			an[q.IeeeAddr] = map[string]int{"on": 1, "off": 0}[q.Cmd]
+			fmt.Fprint(w, `{}`)
+		}
+	}))
+	defer s.Close()
+	b.url = s.URL + "/"
+	b.runde()
+	if len(b.liste()) != 0 {
+		t.Error("ohne Anlernen erkannt")
+	}
+	if err := b.oeffnen(); err != nil || !offen {
+		t.Fatal(err)
+	}
+	b.runde()
+	l := b.liste()
+	if len(l) != 2 || l[0].Punkt+l[1].Punkt != 4 || l[0].Stumm {
+		t.Fatal("erkannt", l)
+	}
+	b.mu.Lock()
+	b.anlernen = time.Now().Add(-time.Second)
+	b.mu.Unlock()
+	b.runde()
+	if offen || !b.anlernen.IsZero() {
+		t.Error("Stick bleibt offen")
+	}
+	if b.ordne("0x1", "Steckdose 3", "Weihnachtsbaum") != nil || b.ordne("0x2", "steckdose 3", "") == nil || b.ordne("0x2", "Steckdose 4", "") != nil {
+		t.Error("ordnen")
+	}
+	if err := a.z.skripte.probiere(`um("18:00",function(){steckdose("Weihnachtsbaum").an()})`); err != nil {
+		t.Error(err)
+	}
+	if a.z.skripte.probiere(`um("18:00",function(){steckdose("Stehlampe").an()})`) == nil || !strings.Contains(neuerRegelbau(a.z).bestand(), `"daran_haengt":"Weihnachtsbaum"`) {
+		t.Error("Regelbau kennt die Steckdosen nicht")
+	}
+	os.MkdirAll(filepath.Join(a.z.verz, "automationen"), 0o755)
+	regel := func() {
+		os.WriteFile(filepath.Join(a.z.verz, "automationen", "y.js"), []byte(`steckdose("weihnachtsbaum").an();`), 0o644)
+		a.z.skripte.neuStarten()
+		time.Sleep(300 * time.Millisecond)
+	}
+	stand := func() string { mu.Lock(); defer mu.Unlock(); return fmt.Sprint(an["0x1"], an["0x2"]) }
+	regel()
+	if stand() != "1 0" {
+		t.Error("Regel schaltet nicht", stand())
+	}
+	// Umstecken: dieselbe Regel trifft jetzt die andere Steckdose.
+	if err := b.ordne("0x2", "Steckdose 4", "weihnachtsbaum"); err != nil {
+		t.Error(err)
+	}
+	if x := b.liste(); x[0].Zweck != "" || x[1].Zweck != "Weihnachtsbaum" {
+		t.Error("Zweck doppelt", x)
+	}
+	b.stelle("0x1", false)
+	regel()
+	if stand() != "0 1" {
+		t.Error("nach dem Umstecken", stand())
+	}
+	b.ordne("0x2", "Steckdose 4", "")
+	b.stelle("0x2", false)
+	regel()
+	if stand() != "0 0" || a.z.skripte.liste()[0].fehler != "" {
+		t.Error("nicht zugeordnet", stand())
+	}
+	mu.Lock()
+	taub["0x1"] = true
+	mu.Unlock()
+	if b.stelle("0x1", true) == nil || !b.liste()[0].Stumm {
+		t.Error("ausgesteckte Steckdose meldet Erfolg")
+	}
+	if n := neuesZigbee(a.z); len(n.liste()) != 2 || len(n.st.Zwecke) != 1 {
+		t.Error("nicht gespeichert")
 	}
 }

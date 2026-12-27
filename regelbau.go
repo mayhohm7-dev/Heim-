@@ -65,6 +65,7 @@ setze(gerät, datenpunkt, wert)  Homematic-Gerät schalten, nur Datenpunkte aus 
 raum(name)  liefert ist, soll, ventil, feuchte (Zahl oder null), fensterOffen; .setze(temperatur, minuten) übersteuert den Zeitplan, minuten 0 heißt bis zum nächsten Schaltpunkt; .zeitplan() kehrt zum Zeitplan zurück
 abwesend()  liest, abwesend(true) und abwesend(false) setzen den Abwesenheitsbetrieb der Heizung
 licht(name)  liefert istAn, helligkeit und .an() .aus() .hell(1 bis 100) .farbe("#rrggbb") .weiss(2000 bis 9000 Kelvin); bei "nur_weiss": true gibt es keine Farben und nur 2700 bis 6500 Kelvin
+steckdose(name)  liefert istAn und .an() .aus(); name ist, was daran hängt ("Weihnachtsbaum"), nur wenn der Nutzer ausdrücklich eine Nummer meint, der Name der Steckdose
 imNetz(name)  true, wenn das Gerät gerade im Heimnetz ist
 sonne()  liefert aufgang und untergang als "HH:MM" und dunkel (true oder false)
 melde(text)  Nachricht aufs Handy
@@ -74,7 +75,7 @@ new Date() liefert die Ortszeit.
 
 Regeln für guten Code:
 - Verwende nur Namen von Räumen, Geräten, Lampen und Netzgeräten aus der Bestandsliste, zeichengenau. Kommt ein Gerätename mehrfach vor, nimm die Kanaladresse.
-- Hole raum() und licht() jeweils im Rückruf neu, denn die Werte darin sind eine Momentaufnahme.
+- Hole raum(), licht() und steckdose() jeweils im Rückruf neu, denn die Werte darin sind eine Momentaufnahme.
 - Mindestens ein Auslöser (wenn, um oder alle) steht auf oberster Ebene. Schalte nichts auf oberster Ebene, denn der Code läuft bei jedem Neustart.
 - Höchstens 10 Funkbefehle und Meldungen pro Minute. Handle bei alle() nur, wenn sich der Zustand ändert, und merke ihn in einer Variablen. Beim ersten Durchlauf nach einem Neustart nur merken, nicht handeln.
 - Handys schlafen und verschwinden dabei aus dem Netz. "Weg" gilt erst nach 15 Minuten ohne Unterbrechung.
@@ -246,6 +247,15 @@ func (b *Regelbau) bestand() string {
 			lampen = append(lampen, map[string]any{"name": l.Name, "an": l.An, "helligkeit": l.Hell, "nur_weiss": l.NurWeiss})
 		}
 	}
+	dosen, zwecke := []map[string]any{}, []string{}
+	if z.zigbee != nil {
+		for _, d := range z.zigbee.liste() {
+			dosen = append(dosen, map[string]any{"name": d.Name, "daran_haengt": d.Zweck, "an": d.An})
+		}
+		z.zigbee.mu.Lock()
+		zwecke = append(zwecke, z.zigbee.st.Zwecke...)
+		z.zigbee.mu.Unlock()
+	}
 	netz := []string{}
 	if z.netz != nil {
 		for _, g := range z.netz.liste() {
@@ -254,7 +264,7 @@ func (b *Regelbau) bestand() string {
 			}
 		}
 	}
-	j, _ := json.Marshal(map[string]any{"raeume": raeume, "geraete": reihe, "lampen": lampen, "netzgeraete": netz,
+	j, _ := json.Marshal(map[string]any{"raeume": raeume, "geraete": reihe, "lampen": lampen, "steckdosen": dosen, "an_steckdosen_schaltbar": zwecke, "netzgeraete": netz,
 		"abwesend": weg, "handymeldungen_eingerichtet": meldung, "jetzt": jetzt.Format("2006-01-02 15:04")})
 	return string(j)
 }
@@ -604,6 +614,13 @@ func (s *Skripte) probiere(code string) (err error) {
 			}
 		}
 		return m
+	})
+	vm.Set("steckdose", func(name string) map[string]any {
+		d, bekannt := z.zigbee.finde(name)
+		if !bekannt {
+			wirf("Steckdose „%s“ nicht gefunden", name)
+		}
+		return map[string]any{"an": wirkt, "aus": wirkt, "istAn": d != nil && d.An}
 	})
 	vm.Set("imNetz", func(name string) bool {
 		da, gefunden := z.netz.imNetz(name)

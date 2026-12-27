@@ -185,6 +185,7 @@ func (w *Web) handler() http.Handler {
 	w.netzwerk(get, post)
 	w.licht(get, post)
 	w.regeln(get, post)
+	w.steckdosen(get, post)
 	return m
 }
 

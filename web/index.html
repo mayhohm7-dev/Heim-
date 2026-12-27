@@ -95,16 +95,17 @@ async function start(){clearInterval(takt);$('#n').hidden=true;const s=await tu(
 const seiten=[['','Räume'],['geraete','Geräte'],['netz','Netz'],['automationen','Regeln'],['system','System']];
 onhashchange=()=>zeige();
 async function zeige(){clearInterval(takt);const ich=++sicht,[s,id]=location.hash.slice(1).split('/');
-  $('#n').innerHTML=seiten.map(([h,t])=>`<a href="#${h}" ${s==h||((s=='raum'||s=='licht')&&!h)?'aria-current="page"':''}>${t}</a>`).join('');
-  const f={'':raeume,raum:raum,geraete:geraete,netz:netz,licht:licht,automationen:automationen,system:system}[s]||raeume;
+  $('#n').innerHTML=seiten.map(([h,t])=>`<a href="#${h}" ${s==h||((s=='raum'||s=='licht'||s=='steckdose')&&!h)?'aria-current="page"':''}>${t}</a>`).join('');
+  const f={'':raeume,raum:raum,geraete:geraete,netz:netz,licht:licht,steckdose:steckdose,automationen:automationen,system:system}[s]||raeume;
   await tu(()=>f(decodeURIComponent(id||''),()=>ich==sicht));scrollTo(0,0)}
 function warnungen(){const w=Z.warnungen.map(x=>x.text);if(!Z.dienste.some(d=>d.verbunden))w.unshift('Die CCU3 startet noch, Geräte erscheinen gleich.');
   return w.length?`<div class="warn">${w.map(x=>`<div>${esc(x)}</div>`).join('')}</div>`:''}
 
-async function raeume(_,da){Z=await api('zustand');let L=(await api('licht')).lampen;if(!da())return;
+async function raeume(_,da){Z=await api('zustand');let[L,D]=await Promise.all([api('licht').then(x=>x.lampen),api('steckdosen').then(x=>x.dosen)]);if(!da())return;
   const u=Z.urlaub,mal=()=>{const j=jetztMin(),d=heute();
     $('#liste').innerHTML=warnungen()+(Z.raeume.length?Z.raeume.map(r=>`<a class="raum" href="#raum/${r.id}"><div class="kopf"><span class="name">${esc(r.name)}</span><span class="ist">${grad(r.ist)}<small> °C</small></span></div>
-    <div class="lage">${lage(r)}</div>${band(r.profil,d,j,!r.aktiv||Z.heizungAus)}</a>`).join(''):'<p>Noch keine Thermostate gefunden. Lerne sie in der CCU-Oberfläche an, sie erscheinen dann hier von selbst.</p>')+lichtListe(L);
+    <div class="lage">${lage(r)}</div>${band(r.profil,d,j,!r.aktiv||Z.heizungAus)}</a>`).join(''):'<p>Noch keine Thermostate gefunden. Lerne sie in der CCU-Oberfläche an, sie erscheinen dann hier von selbst.</p>')+lichtListe(L)+dosenListe(D);
+    document.querySelectorAll('[data-d]').forEach(b=>b.onclick=async()=>{const d=D.find(x=>x.id==b.dataset.d);b.disabled=true;if(await tu(()=>api('steckdose',{id:d.id,an:!d.an}))){d.an=!d.an;d.stumm=false}if(da())mal()});
     document.querySelectorAll('[data-s]').forEach(b=>b.onclick=async()=>{const l=L.find(x=>x.id==b.dataset.s);if(await tu(()=>api('licht',{id:l.id,an:!l.an}))){l.an=!l.an;mal()}})};
   $('#m').innerHTML=`<h1>${Z.heizungAus?'Heizung ist aus':Z.weg?'Niemand zu Hause':'Räume'}</h1>
   <div class="reihe" style="margin-bottom:18px"><button id="weg" class="${Z.weg?'haupt':''}">${Z.weg?'Wieder zu Hause':'Wir gehen weg'}</button><button id="mehr" aria-expanded="false">Urlaub und Sommer</button></div>
@@ -116,11 +117,25 @@ async function raeume(_,da){Z=await api('zustand');let L=(await api('licht')).la
   mal();$('#weg').onclick=async()=>{if(await tu(()=>api('modus',{weg:!Z.weg})))setTimeout(zeige,300)};
   $('#mehr').onclick=e=>{const f=$('#modus');f.hidden=!f.hidden;e.target.setAttribute('aria-expanded',!f.hidden)};
   $('#modus').onsubmit=async e=>{e.preventDefault();if(await tu(()=>api('modus',{wegTemp:+$('#wt').value,heizungAus:$('#ha').checked,urlaub:{von:$('#uv').value,bis:$('#ub').value,temp:+$('#ut').value}}),'Gespeichert'))setTimeout(zeige,300)};
-  takt=setInterval(async()=>{if(document.hidden)return;try{const n=await api('zustand'),l=await api('licht');if(da()){Z=n;L=l.lampen;mal()}}catch{}},4000)}
+  takt=setInterval(async()=>{if(document.hidden)return;try{const[n,l,d]=await Promise.all([api('zustand'),api('licht'),api('steckdosen')]);if(da()&&!document.querySelector('[data-d]:disabled')){Z=n;L=l.lampen;D=d.dosen;mal()}}catch{}},4000)}
 
 const stumm=l=>Date.now()-new Date(l.gemeldet)>100000;
 const lichtLage=l=>stumm(l)?'antwortet nicht':l.an?`an, ${l.hell} %`:'aus';
 function lichtListe(L){return L.length?`<h2 style="margin-top:36px">Licht</h2>`+L.map(l=>`<div class="raum" style="padding:12px 0;display:flex;justify-content:space-between;align-items:center;gap:12px"><a href="#licht/${encodeURIComponent(l.id)}" style="color:inherit;text-decoration:none;flex:1;min-width:0"><span class="name">${esc(l.name)}</span><br><span class="leise">${lichtLage(l)}</span></a><button data-s="${esc(l.id)}" class="${l.an?'haupt':''}" aria-pressed="${l.an}">${l.an?'Ausschalten':'Einschalten'}</button></div>`).join(''):''}
+function dosenListe(D){return D.length?`<h2 style="margin-top:36px">Steckdosen</h2>`+D.map(d=>`<div class="raum" style="padding:12px 0;display:flex;justify-content:space-between;align-items:center;gap:12px"><a href="#steckdose/${encodeURIComponent(d.id)}" style="color:inherit;text-decoration:none;flex:1;min-width:0"><span class="name">${esc(d.zweck||d.name)}</span><br><span class="leise">${d.zweck?esc(d.name)+', ':'frei, '}${d.stumm?'antwortet nicht':d.an?'an':'aus'}</span></a><button data-d="${esc(d.id)}" class="${d.an?'haupt':''}" aria-pressed="${d.an}">${d.an?'Ausschalten':'Einschalten'}</button></div>`).join(''):''}
+async function steckdose(id,da){const S=await api('steckdosen'),d=S.dosen.find(x=>x.id==id);if(!da())return;if(!d){location.hash='';return}
+  const ungenutzt=S.zwecke.filter(z=>!S.dosen.some(x=>x.zweck==z));
+  $('#m').innerHTML=`<h1>${esc(d.name)}</h1><p class="leise">${d.stumm?'Antwortet nicht. Steckt sie und hat sie Empfang?':d.an?'Eingeschaltet':'Ausgeschaltet'}</p>
+  <form id="df"><label class="feld"><span>Was hängt daran?</span><input id="dz" value="${esc(d.zweck)}" maxlength="60" list="dl" placeholder="Leer lassen, wenn sie frei ist"></label><datalist id="dl">${S.zwecke.map(z=>`<option value="${esc(z)}">`).join('')}</datalist>
+  <label class="feld"><span>Name der Steckdose</span><input id="dn" value="${esc(d.name)}" maxlength="60" required></label><button class="haupt">Speichern</button></form>
+  <p class="leise klein" style="margin-top:14px">Regeln gelten für das, was daran hängt. Nach dem Umstecken trägst du es nur bei der neuen Steckdose ein, die Regeln bleiben gleich.</p>
+  ${ungenutzt.length?`<h2>Gerade nicht angeschlossen</h2>${ungenutzt.map(z=>`<div class="raum" style="padding:12px 0;display:flex;justify-content:space-between;align-items:center;gap:12px"><span>${esc(z)}</span><span class="reihe"><button data-hier="${esc(z)}">Hängt hier</button><button class="text" data-weg="${esc(z)}">Vergessen</button></span></div>`).join('')}`:''}
+  <p><button class="gefahr" id="dx" style="margin-top:16px">Steckdose abmelden</button></p>`;
+  const speichern=async(n,z)=>{if(await tu(()=>api('steckdose-aendern',{id,name:n,zweck:z}),'Gespeichert'))location.hash=''};
+  $('#df').onsubmit=e=>{e.preventDefault();speichern($('#dn').value,$('#dz').value)};
+  document.querySelectorAll('[data-hier]').forEach(b=>b.onclick=()=>speichern(d.name,b.dataset.hier));
+  document.querySelectorAll('[data-weg]').forEach(b=>b.onclick=async()=>{if(confirm(b.dataset.weg+' vergessen? Regeln dafür laufen dann nicht mehr.')&&await tu(()=>api('zweck-vergessen',{zweck:b.dataset.weg}),'Vergessen'))zeige()});
+  $('#dx').onclick=async()=>{if(confirm(d.name+' abmelden? Danach musst du sie neu anlernen, wenn du sie wieder nutzen willst.')&&await tu(()=>api('steckdose-aendern',{id,loeschen:true}),'Abgemeldet'))location.hash=''}}
 async function licht(id,da){let l;const hol=async()=>{l=(await api('licht')).lampen.find(x=>x.id==id)};await hol();if(!da())return;if(!l){location.hash='';return}
   $('#m').innerHTML=`<h1>${esc(l.name)}</h1><p class="leise" id="ll"></p><button id="ls" style="min-width:160px"></button>
   <label class="feld" style="margin-top:24px"><span>Helligkeit <b id="hw"></b></span><input type="range" id="lh" min="1" max="100" style="padding:0;accent-color:var(--petrol)"></label>
@@ -192,7 +207,13 @@ async function geraete(_,da){Z=await api('zustand');const G=await api('geraete')
   $('#m').innerHTML=`<h1>Geräte</h1>${warnungen()}<p class="leise">${G.length} angelernt. Neue Geräte lernst du in der <a href="/" target="_blank" rel="noopener" style="color:var(--petrol)">CCU-Oberfläche</a> an.</p>
   ${G.map((g,i)=>`<details data-g="${i}"><summary>${esc(g.name)} <span class="leise klein">${esc(g.typ)}</span></summary><div></div></details>`).join('')}
   <h2>Lampen</h2><p class="leise">Heim steuert Lampen von Govee und Yeelight. Schalte in deren App im Gerät unter Einstellungen „LAN-Steuerung“ ein. Fehlt der Schalter, kann das Modell es nicht. Gefundene Lampen stehen dann auf der Seite Räume.</p><button id="gs">Lampen suchen</button>
+  <h2>Steckdosen</h2><div id="sd"></div>
   <h2>Raum anlegen</h2><form id="nr" class="reihe"><input id="nn" placeholder="z. B. Bad" aria-label="Name des neuen Raums" maxlength="80" required style="flex:1;width:auto"><button>Anlegen</button></form>`;
+  let vorher=null;const sd=async()=>{let S;try{S=await api('steckdosen')}catch{return}if(!da())return;vorher??=S.dosen.map(d=>d.id);const neu=S.dosen.filter(d=>!vorher.includes(d.id));
+    $('#sd').innerHTML=(neu.length?neu.map(d=>`<div class="entwurf"><h2>Gefunden</h2><p>Eine neue Steckdose ist angelernt.</p><a href="#steckdose/${encodeURIComponent(d.id)}" style="color:var(--petrol)">Benennen und zuordnen</a></div>`).join(''):'')+(S.fehler?`<div class="warn">${esc(S.fehler)}</div>`:'')+
+    (S.anlernen?`<div class="entwurf" role="status"><h2>Bereit zum Anlernen</h2><p>Setze die eingesteckte Steckdose jetzt zurück: Halte ihre Taste etwa 10 Sekunden gedrückt, bis es klickt. Klappt das nicht, schalte ihren Strom fünfmal für je fünf Sekunden aus und ein. Noch ${Math.ceil(S.anlernen/60)} Min. offen.</p><button id="sb">Fertig</button></div>`:`<p class="leise">Heim schaltet Zigbee-Steckdosen über den USB-Stick der CCU3. ${S.dosen.length?S.dosen.length+' angelernt. ':''}Melde eine Steckdose vorher in ihrer alten App oder bei Alexa ab.</p><button id="sb">Steckdose anlernen</button>`);
+    $('#sb').onclick=async()=>{if(await tu(()=>api('steckdosen-anlernen',{an:!S.anlernen})))sd()}};
+  sd();takt=setInterval(()=>{if(!document.hidden)sd()},3000);
   $('#gs').onclick=async e=>{e.target.disabled=true;toast('Suche läuft …');const v=await tu(()=>api('licht-suchen',{}));e.target.disabled=false;if(v)toast(v.gefunden?v.gefunden+(v.gefunden==1?' Lampe bekannt':' Lampen bekannt'):'Keine Lampe hat geantwortet. Ist die LAN-Steuerung an?')};
   $('#nr').onsubmit=async e=>{e.preventDefault();const v=await tu(()=>api('raum',{name:$('#nn').value,thermostate:[],fenster:[]}));if(v)location.hash='raum/'+v.id};
   document.querySelectorAll('details').forEach(d=>d.ontoggle=()=>{const g=G[d.dataset.g],z=d.lastElementChild;if(!d.open||z.innerHTML)return;
@@ -242,6 +263,7 @@ var r = raum("Bad");  r.ist  r.soll  r.ventil  r.feuchte  r.fensterOffen
 r.setze(22, 60);  r.zeitplan();                                22 Grad für 60 Minuten
 abwesend()  abwesend(true)                                     Abwesenheit
 var l = licht("kueche-led");  l.istAn  l.helligkeit
+steckdose("Weihnachtsbaum").an()  .aus()  .istAn                gilt für das, was daran hängt
 l.an();  l.aus();  l.hell(50);  l.farbe("#ff8800");  l.weiss(2700);
 sonne()                                                        aufgang, untergang, dunkel
 imNetz("iPhone")                                               ist das Gerät im Heimnetz?

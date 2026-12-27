@@ -53,6 +53,7 @@ func main() {
 	regaP := flag.String("rega-port", "8183", "Port der ReGa")
 	api := flag.String("github", "https://api.github.com", "GitHub-Adresse")
 	claude := flag.String("claude", "https://api.anthropic.com", "Adresse der Claude-API")
+	redmatic := flag.String("redmatic", "http://127.0.0.1:1880/addons/red/", "Adresse von RedMatic (Zigbee-Stick)")
 	selbsttest := flag.Bool("selbsttest", false, "Konfiguration prüfen und beenden")
 	freigeben := flag.Bool("freigeben", false, "alle Thermostate an ihr eigenes Wochenprogramm zurückgeben")
 	zeigeVersion := flag.Bool("version", false, "Version anzeigen")
@@ -112,6 +113,8 @@ func main() {
 	}
 	z.netz = neuesNetz(z)
 	z.govee = neuesGovee(z)
+	z.zigbee = neuesZigbee(z)
+	z.zigbee.url = *redmatic
 	z.regelbau = neuerRegelbau(z)
 	z.regelbau.url = *claude
 	z.skripte.neuStarten()
@@ -129,6 +132,7 @@ func main() {
 	go z.skripte.uhrLauf()
 	go z.netz.lauf()
 	go z.govee.lauf()
+	go z.zigbee.lauf()
 	go z.update.bestaetigen("http://" + *web + pfad + "api/lebt")
 	if *basis != "" {
 		go z.update.lauf()

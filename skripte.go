@@ -509,6 +509,30 @@ func (k *Skript) start(z *Zentrale) {
 		}
 		return m
 	})
+	vm.Set("steckdose", func(name string) map[string]any {
+		if _, bekannt := z.zigbee.finde(name); !bekannt {
+			wirf("Steckdose „%s“ nicht gefunden", name)
+		}
+		tu := func(an bool) {
+			select {
+			case lichter <- func() {
+				d, _ := z.zigbee.finde(name) // erst jetzt, sie kann umgesteckt sein
+				if d == nil {
+					k.notiz(name + " hängt gerade an keiner Steckdose, nichts geschaltet")
+				} else if err := z.zigbee.stelle(d.ID, an); err != nil {
+					k.fehlerMelden(err)
+				}
+			}:
+			default:
+				wirf("zu viele Schaltbefehle auf einmal")
+			}
+		}
+		m := map[string]any{"an": func() { tu(true) }, "aus": func() { tu(false) }, "istAn": false}
+		if d, _ := z.zigbee.finde(name); d != nil {
+			m["istAn"] = d.An
+		}
+		return m
+	})
 	vm.Set("imNetz", func(name string) bool {
 		da, gefunden := z.netz.imNetz(name)
 		if !gefunden {

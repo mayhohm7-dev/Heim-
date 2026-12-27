@@ -69,6 +69,7 @@ type Zentrale struct {
 	netz      *Netz
 	govee     *Govee
 	regelbau  *Regelbau
+	zigbee    *Zigbee
 	anstoss   chan struct{}
 	jetzt     func() time.Time
 	takt      time.Time
