@@ -41,6 +41,7 @@ Heim liest zuerst nur mit. Erst „Steuerung einschalten“ in einem Raum übern
 | `govee.go` | Govee-Lampen über die lokale LAN-Schnittstelle |
 | `yeelight.go` | Yeelight-Lampen über ihre LAN-Steuerung |
 | `zigbee.go` | Zigbee-Steckdosen über den Stick in RedMatic, Regeln gelten für das angeschlossene Gerät |
+| `sensoren.go` | Meldungen der Zigbee-Sensoren und Taster, kommen über den Ablauf `addon/redmatic-ablauf.json` aus RedMatic |
 | `simulation.go` | nachgebaute Geräte für Tests |
 
 Einstellungen liegen nur auf der CCU unter `/usr/local/addons/heim/daten`. Im Repo stehen keine Passwörter oder Schlüssel.

@@ -36,6 +36,7 @@ type Skript struct {
 	auftrag  chan func() error
 	ende     chan struct{}
 	horcher  []horcher
+	sensoren []horcher
 	uhren    []uhr
 	fehler   string
 	log      []string
@@ -218,6 +219,26 @@ func (s *Skripte) ereignis(e Ereignis) {
 	}
 }
 
+func (s *Skripte) sensorEreignis(id, wert string, neu, alt any) {
+	for _, k := range s.liste() {
+		k.mu.Lock()
+		hs := append([]horcher(nil), k.sensoren...)
+		k.mu.Unlock()
+		for _, h := range hs {
+			if h.dp != wert {
+				continue
+			}
+			if x := s.z.sensoren.finde(h.name); x == nil || x.ID != id {
+				continue
+			}
+			k.gib(func() error {
+				_, err := h.fn(goja.Undefined(), k.vm.ToValue(neu), k.vm.ToValue(alt))
+				return err
+			})
+		}
+	}
+}
+
 func (z *Zentrale) finde(name, dp string) string {
 	z.mu.Lock()
 	n := map[string]string{}
@@ -386,6 +407,22 @@ func (k *Skript) start(z *Zentrale) {
 		k.mu.Lock()
 		k.horcher = append(k.horcher, h)
 		k.mu.Unlock()
+	})
+	vm.Set("wennSensor", func(name, wert string, f goja.Value) {
+		if z.sensoren.finde(name) == nil {
+			wirf("Sensor „%s“ nicht gefunden", name)
+		}
+		h := horcher{name: name, dp: wert, fn: fn(f)}
+		k.mu.Lock()
+		k.sensoren = append(k.sensoren, h)
+		k.mu.Unlock()
+	})
+	vm.Set("sensor", func(name string) map[string]any {
+		x := z.sensoren.finde(name)
+		if x == nil {
+			wirf("Sensor „%s“ nicht gefunden", name)
+		}
+		return x.fuerRegel()
 	})
 	vm.Set("um", func(zeit string, f goja.Value, tage goja.Value) {
 		u, err := uhrLesen(zeit, tage)

@@ -113,6 +113,7 @@ func main() {
 	}
 	z.netz = neuesNetz(z)
 	z.govee = neuesGovee(z)
+	z.sensoren = neueSensoren(z)
 	z.zigbee = neuesZigbee(z)
 	z.zigbee.url = *redmatic
 	z.regelbau = neuerRegelbau(z)
@@ -120,7 +121,10 @@ func main() {
 	z.skripte.neuStarten()
 
 	go func() {
-		s := &http.Server{Addr: *rueck, Handler: rpcServer(c.rueckruf), ReadHeaderTimeout: 10 * time.Second}
+		m := http.NewServeMux()
+		m.Handle("/", rpcServer(c.rueckruf))
+		m.HandleFunc("/zigbee", z.sensoren.empfang)
+		s := &http.Server{Addr: *rueck, Handler: m, ReadHeaderTimeout: 10 * time.Second}
 		log.Fatalf("Rückkanal: %v", s.ListenAndServe())
 	}()
 	go func() {

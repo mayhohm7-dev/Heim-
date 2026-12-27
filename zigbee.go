@@ -169,9 +169,12 @@ type zigbeeGeraet struct {
 	ModelID            string
 	Type               string
 	InterviewCompleted bool
+	LastSeen           int64
+	Meta               struct{ Name string }
 	Endpoints          []struct {
 		ID            int
 		InputClusters []int
+		Clusters      map[string]struct{ Attributes map[string]any }
 	}
 }
 
@@ -179,6 +182,13 @@ type zigbeeGeraet struct {
 func (b *Zigbee) erkennen() {
 	var l []zigbeeGeraet
 	err := b.stickRuf("GET", "devices", "", nil, &l)
+	if b.z.sensoren != nil {
+		for _, g := range l {
+			if g.Type == "EndDevice" && g.ModelID != "" && g.InterviewCompleted {
+				b.z.sensoren.aufnehmen(g)
+			}
+		}
+	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.fehler = ""
@@ -238,6 +248,11 @@ func (b *Zigbee) befehl(d Steckdose, daten map[string]any, ziel any) error {
 	b.funk.Lock() // der Stick verkraftet nicht viel auf einmal
 	defer b.funk.Unlock()
 	return b.stickRuf("POST", "cmd", "", map[string]string{"cmd": string(j)}, ziel)
+}
+
+// gemeldet: Die Steckdose hat ihren Zustand von selbst geschickt.
+func (b *Zigbee) gemeldet(id string, an int) {
+	b.merken(id, &an)
 }
 
 // merken trägt das Ergebnis ein; an ist nil, wenn die Steckdose schweigt.

@@ -11,6 +11,7 @@ import (
 	"io"
 	"net/http"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -57,6 +58,8 @@ const regelAnleitung = `Du schreibst Regeln für die Hausautomation "Heim". Der 
 
 Verfügbare Funktionen, andere gibt es nicht:
 wenn(gerät, datenpunkt, function(neu, alt){})  läuft bei jeder Meldung des Geräts, auch wenn der Wert gleich blieb; deshalb bei Bedarf neu !== alt prüfen
+wennSensor(sensor, wert, function(neu, alt){})  läuft bei jeder Meldung eines Zigbee-Sensors zu diesem Wert, auch wenn er gleich blieb. wert ist "temperatur", "feuchte", "druck", "helligkeit", "batterie" (Zahlen), "offen", "bewegung", "dunkel", "wasser", "rauch", "vibration", "alarm" (true/false) oder "taste" (neu ist "einfach", "doppelt", "lang")
+sensor(name)  letzte Werte mit denselben Namen (null, wenn nie gemeldet) und alter in Minuten; über 180 gilt der Sensor als ausgefallen, dann nicht danach handeln
 um(zeit, function(){}, tage)  zeit ist "06:30" oder "sonnenaufgang", "sonnenuntergang", auch mit Minuten: "sonnenuntergang-30". tage ist wahlfrei: "mo-fr", "sa,so"
 alle(minuten, function(){})  regelmäßig, mindestens 0.1
 nach(sekunden, function(){})  einmal später; lässt sich nicht abbrechen, deshalb im Rückruf die Bedingung neu prüfen
@@ -76,7 +79,8 @@ new Date() liefert die Ortszeit.
 Regeln für guten Code:
 - Verwende nur Namen von Räumen, Geräten, Lampen und Netzgeräten aus der Bestandsliste, zeichengenau. Kommt ein Gerätename mehrfach vor, nimm die Kanaladresse.
 - Hole raum(), licht() und steckdose() jeweils im Rückruf neu, denn die Werte darin sind eine Momentaufnahme.
-- Mindestens ein Auslöser (wenn, um oder alle) steht auf oberster Ebene. Schalte nichts auf oberster Ebene, denn der Code läuft bei jedem Neustart.
+- Bei Grenzwerten wie Frost einen Abstand von etwa 1 Grad zum Zurücksetzen verwenden, damit nicht dauernd gemeldet wird.
+- Mindestens ein Auslöser (wenn, wennSensor, um oder alle) steht auf oberster Ebene. Schalte nichts auf oberster Ebene, denn der Code läuft bei jedem Neustart.
 - Höchstens 10 Funkbefehle und Meldungen pro Minute. Handle bei alle() nur, wenn sich der Zustand ändert, und merke ihn in einer Variablen. Beim ersten Durchlauf nach einem Neustart nur merken, nicht handeln.
 - Handys schlafen und verschwinden dabei aus dem Netz. "Weg" gilt erst nach 15 Minuten ohne Unterbrechung.
 - Steht bei einem Raum "gesteuert": false, wirkt raum().setze dort nicht. Weise im Ablauf darauf hin, dass die Steuerung auf der Raumseite eingeschaltet werden muss.
@@ -247,6 +251,14 @@ func (b *Regelbau) bestand() string {
 			lampen = append(lampen, map[string]any{"name": l.Name, "an": l.An, "helligkeit": l.Hell, "nur_weiss": l.NurWeiss})
 		}
 	}
+	fuehler := []map[string]any{}
+	if z.sensoren != nil {
+		for _, x := range z.sensoren.liste() {
+			if !x.Versteckt {
+				fuehler = append(fuehler, map[string]any{"name": x.Name, "typ": x.Modell, "werte": x.Werte, "alter_minuten": int(time.Since(x.Zuletzt).Minutes())})
+			}
+		}
+	}
 	dosen, zwecke := []map[string]any{}, []string{}
 	if z.zigbee != nil {
 		for _, d := range z.zigbee.liste() {
@@ -264,7 +276,7 @@ func (b *Regelbau) bestand() string {
 			}
 		}
 	}
-	j, _ := json.Marshal(map[string]any{"raeume": raeume, "geraete": reihe, "lampen": lampen, "steckdosen": dosen, "an_steckdosen_schaltbar": zwecke, "netzgeraete": netz,
+	j, _ := json.Marshal(map[string]any{"raeume": raeume, "geraete": reihe, "lampen": lampen, "steckdosen": dosen, "zigbee_sensoren": fuehler, "an_steckdosen_schaltbar": zwecke, "netzgeraete": netz,
 		"abwesend": weg, "handymeldungen_eingerichtet": meldung, "jetzt": jetzt.Format("2006-01-02 15:04")})
 	return string(j)
 }
@@ -553,6 +565,39 @@ func (s *Skripte) probiere(code string) (err error) {
 			merke(f, vm.ToValue(!an), vm.ToValue(an))
 		}
 	})
+	vm.Set("wennSensor", func(name, wert string, f goja.Value) {
+		x := z.sensoren.finde(name)
+		if x == nil {
+			wirf("Sensor „%s“ nicht gefunden", name)
+		}
+		w, da := x.Werte[wert]
+		if !slices.Contains(sensorWerte, wert) || !da && wert != "taste" && wert != "bewegung" {
+			wirf("„%s“ hat „%s“ noch nie gemeldet", name, wert)
+		}
+		ausloeser++
+		switch t := w.(type) {
+		case bool:
+			merke(f, vm.ToValue(!t), vm.ToValue(t))
+		case nil:
+			if wert == "bewegung" {
+				merke(f, vm.ToValue(true), vm.ToValue(false))
+			}
+		}
+		if wert == "taste" {
+			for _, t := range []string{"einfach", "doppelt", "lang"} {
+				merke(f, vm.ToValue(t), goja.Null())
+			}
+		} else {
+			merke(f, vm.ToValue(w), goja.Null())
+		}
+	})
+	vm.Set("sensor", func(name string) map[string]any {
+		x := z.sensoren.finde(name)
+		if x == nil {
+			wirf("Sensor „%s“ nicht gefunden", name)
+		}
+		return x.fuerRegel()
+	})
 	vm.Set("um", func(zeit string, f goja.Value, tage goja.Value) {
 		if _, err := uhrLesen(zeit, tage); err != nil {
 			wirf("%v", err)
@@ -639,7 +684,7 @@ func (s *Skripte) probiere(code string) (err error) {
 		return err
 	}
 	if ausloeser == 0 {
-		return errors.New("die Regel hat keinen Auslöser (wenn, um oder alle)")
+		return errors.New("die Regel hat keinen Auslöser (wenn, wennSensor, um oder alle)")
 	}
 	oben = false
 	for i := 0; i < len(offen); i++ {

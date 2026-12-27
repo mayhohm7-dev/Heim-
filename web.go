@@ -195,6 +195,7 @@ func (w *Web) handler() http.Handler {
 	w.licht(get, post)
 	w.regeln(get, post)
 	w.steckdosen(get, post)
+	w.sensoren(get, post)
 	return m
 }
 

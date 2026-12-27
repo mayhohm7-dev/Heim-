@@ -59,6 +59,7 @@ textarea.satz{font:inherit;min-height:104px;white-space:pre-wrap;resize:vertical
 .kachel b{display:block;font-weight:600;line-height:1.2;margin-bottom:3px;overflow-wrap:anywhere;hyphens:auto;-webkit-hyphens:auto}.kachel span{font-size:14px;color:var(--leise)}
 .kachel a{flex:none;width:40px;display:grid;place-items:center;font-size:20px;color:var(--leise);text-decoration:none}
 .kachel.an{background:var(--petrol);border-color:var(--petrol)}.kachel.an button,.kachel.an a,.kachel.an span{color:var(--aufpetrol)}
+.zeile{display:flex;justify-content:space-between;align-items:center;gap:12px;min-height:46px;padding:8px 0;border-top:1px solid var(--linie);color:inherit;text-decoration:none}.zeile span{overflow-wrap:anywhere;min-width:0}.zeile b{font-weight:600;text-align:right}
 .legende{display:flex;gap:16px;font-size:14px;color:var(--leise);flex-wrap:wrap}.legende span::before{content:"";display:inline-block;width:14px;height:3px;margin-right:6px;vertical-align:middle;background:var(--f)}
 </style></head><body><main id="m"></main><nav id="n" hidden></nav><div id="toast" role="status"></div>
 <script>
@@ -102,18 +103,18 @@ async function start(){clearInterval(takt);$('#n').hidden=true;const s=await tu(
 const seiten=[['','Räume'],['geraete','Geräte'],['netz','Netz'],['automationen','Regeln'],['system','System']];
 onhashchange=()=>zeige();
 async function zeige(){clearInterval(takt);document.onvisibilitychange=null;const ich=++sicht,[s,id]=location.hash.slice(1).split('/');
-  $('#n').innerHTML=seiten.map(([h,t])=>`<a href="#${h}" ${s==h||((s=='raum'||s=='licht'||s=='steckdose')&&!h)?'aria-current="page"':''}>${t}</a>`).join('');
-  const f={'':raeume,raum:raum,geraete:geraete,netz:netz,licht:licht,steckdose:steckdose,automationen:automationen,system:system}[s]||raeume;
+  $('#n').innerHTML=seiten.map(([h,t])=>`<a href="#${h}" ${s==h||((s=='raum'||s=='licht'||s=='steckdose'||s=='sensor')&&!h)?'aria-current="page"':''}>${t}</a>`).join('');
+  const f={'':raeume,raum:raum,geraete:geraete,netz:netz,licht:licht,steckdose:steckdose,sensor:sensor,automationen:automationen,system:system}[s]||raeume;
   await tu(()=>f(decodeURIComponent(id||''),()=>ich==sicht));scrollTo(0,0)}
 function warnungen(){const w=Z.warnungen.map(x=>x.text);if(!Z.dienste.some(d=>d.verbunden))w.unshift('Die CCU3 startet noch, Geräte erscheinen gleich.');
   return w.length?`<div class="warn">${w.map(x=>`<div>${esc(x)}</div>`).join('')}</div>`:''}
 
-async function raeume(_,da){Z=await api('zustand');let[L,D]=await Promise.all([api('licht').then(x=>x.lampen),api('steckdosen').then(x=>x.dosen)]);if(!da())return;
+async function raeume(_,da){Z=await api('zustand');let[L,D,F]=await Promise.all([api('licht').then(x=>x.lampen),api('steckdosen').then(x=>x.dosen),api('sensoren').then(x=>x.sensoren)]);if(!da())return;
   let steht='';const u=Z.urlaub,mal=()=>{const j=jetztMin(),d=heute();
-    const neu=warnungen()+schalter(L,D)+(Z.raeume.length?Z.raeume.map(r=>`<a class="raum" href="#raum/${r.id}"><div class="kopf"><span class="name">${esc(r.name)}</span><span class="ist">${grad(r.ist)}<small> °C</small></span></div>
+    const neu=warnungen()+schalter(L,D)+fuehler(F)+(Z.raeume.length?Z.raeume.map(r=>`<a class="raum" href="#raum/${r.id}"><div class="kopf"><span class="name">${esc(r.name)}</span><span class="ist">${grad(r.ist)}<small> °C</small></span></div>
     <div class="lage">${lage(r)}</div>${band(r.profil,d,j,!r.aktiv||Z.heizungAus)}</a>`).join(''):'<p>Noch keine Thermostate gefunden. Lerne sie in der CCU-Oberfläche an, sie erscheinen dann hier von selbst.</p>');
     if(neu!=steht)$('#liste').innerHTML=steht=neu}; // nur bei Änderung, sonst geht ein Tippen verloren
-  const frisch=async()=>{if(document.hidden||!da())return;try{const[n,l,d]=await Promise.all([api('zustand'),api('licht'),api('steckdosen')]);if(da()&&!document.querySelector('[data-k]:disabled')){Z=n;L=l.lampen;D=d.dosen;mal()}}catch{}};
+  const frisch=async()=>{if(document.hidden||!da())return;try{const[n,l,d,f]=await Promise.all([api('zustand'),api('licht'),api('steckdosen'),api('sensoren')]);if(da()&&!document.querySelector('[data-k]:disabled')){Z=n;L=l.lampen;D=d.dosen;F=f.sensoren;mal()}}catch{}};
   $('#m').innerHTML=`<h1>${Z.heizungAus?'Heizung ist aus':Z.weg?'Niemand zu Hause':'Räume'}</h1>
   <div class="zwei" style="margin-bottom:18px"><button id="weg" class="${Z.weg?'haupt':''}">${Z.weg?'Wieder zu Hause':'Wir gehen weg'}</button><button id="mehr" aria-expanded="false">Urlaub, Sommer</button></div>
   <form id="modus" hidden><label class="feld"><span>Temperatur, wenn niemand da ist (°C)</span><input type="number" id="wt" min="5" max="30" step="0.5" value="${Z.wegTemp}"></label>
@@ -133,6 +134,19 @@ const lichtLage=l=>stumm(l)?'antwortet nicht':l.an?`an, ${l.hell} %`:'aus';
 // Tippfläche schaltet, der schmale Streifen rechts öffnet die Einstellungen.
 function kachel(art,id,name,lage,an,ziel){return`<div class="kachel${an?' an':''}"><button data-k="${art}" data-id="${esc(id)}" aria-pressed="${an}"><b>${esc(name)}</b><span>${lage}</span></button><a href="#${ziel}/${encodeURIComponent(id)}" aria-label="${esc(name)} einstellen">⋮</a></div>`}
 function schalter(L,D){const d=[...D].sort((a,b)=>!a.zweck-!b.zweck);return L.length+D.length?`<div class="kacheln">${L.map(l=>kachel('licht',l.id,l.name,lichtLage(l),l.an&&!stumm(l),'licht')).join('')}${d.map(x=>kachel('steckdose',x.id,x.zweck||x.name,x.stumm?'antwortet nicht':(x.an?'an':'aus')+(x.zweck?'':', frei'),x.an&&!x.stumm,'steckdose')).join('')}</div>`:''}
+// Zigbee-Sensoren
+const WERT={temperatur:['Temperatur',w=>grad(w)+' °C'],feuchte:['Luftfeuchte',w=>w+' %'],druck:['Luftdruck',w=>w+' hPa'],offen:['Fenster oder Tür',w=>w?'offen':'zu'],bewegung:['Bewegung',w=>w?'Bewegung':'ruhig'],wasser:['Wasser',w=>w?'Wasser!':'trocken'],rauch:['Rauch',w=>w?'Rauch!':'kein Rauch'],vibration:['Erschütterung',w=>w?'bewegt sich':'ruhig'],alarm:['Alarm',w=>w?'Alarm':'ruhig'],helligkeit:['Helligkeit',w=>w+' lx'],dunkel:['Umgebung',w=>w?'dunkel':'hell'],taste:['Zuletzt gedrückt',w=>esc(w)],batterie:['Batterie',w=>'etwa '+w+' %']};
+const alter=t=>{const m=Math.max(0,Math.round((Date.now()-new Date(t))/60000));return m<2?'gerade eben':m<90?`vor ${m} Min.`:m<2880?`vor ${Math.round(m/60)} Std.`:`vor ${Math.round(m/1440)} Tagen`};
+const still=x=>Date.now()-new Date(x.zuletzt)>1728e5;
+const kurz=x=>Object.keys(WERT).filter(k=>x.werte[k]!=null&&!['batterie','druck','taste'].includes(k)).map(k=>WERT[k][1](x.werte[k])).join(', ')||(x.werte.taste?'zuletzt '+esc(x.werte.taste):'wartet auf Meldung');
+function fuehler(F){const l=F.filter(x=>!x.versteckt&&!still(x));return l.length?`<div style="margin:0 0 22px">${l.map(x=>`<a class="zeile" href="#sensor/${encodeURIComponent(x.id)}"><span>${esc(x.name)}</span><b>${kurz(x)}</b></a>`).join('')}</div>`:''}
+async function sensor(id,da){let x;const hol=async()=>{x=(await api('sensoren')).sensoren.find(y=>y.id==id)};await hol();if(!da())return;if(!x){location.hash='';return}
+  $('#m').innerHTML=`<h1>${esc(x.name)}</h1><div id="sw"></div><h2>Einstellungen</h2><form id="sf"><label class="feld"><span>Name, so heißt der Sensor auch in Regeln</span><input id="sn" value="${esc(x.name)}" maxlength="60" required></label>
+  <label class="haken"><input type="checkbox" id="sv" ${x.versteckt?'':'checked'}>Auf der Startseite anzeigen</label><button class="haupt">Speichern</button></form>
+  <details style="margin-top:24px"><summary class="leise">Technisches</summary><p class="klein leise">Modell ${esc(x.modell)}, Adresse ${esc(x.id)}</p><pre id="sr"></pre></details>`;
+  const mal=()=>{$('#sw').innerHTML=`<p class="leise">Letzte Meldung ${alter(x.zuletzt)}${still(x)?'. Ist die Batterie leer?':''}</p>`+Object.keys(WERT).filter(k=>x.werte[k]!=null).map(k=>`<div class="zeile"><span>${WERT[k][0]}</span><b>${WERT[k][1](x.werte[k])}</b></div>`).join('');$('#sr').textContent=(x.funk?`Empfang ${x.funk} von 255\n`:'')+(x.roh||'Noch keine Meldung empfangen.')};mal();
+  $('#sf').onsubmit=async e=>{e.preventDefault();if(await tu(()=>api('sensor-aendern',{id,name:$('#sn').value,versteckt:!$('#sv').checked}),'Gespeichert'))zeige()};
+  takt=setInterval(async()=>{try{if(!document.hidden){await hol();if(da()&&x)mal()}}catch{}},3000)}
 async function steckdose(id,da){const S=await api('steckdosen'),d=S.dosen.find(x=>x.id==id);if(!da())return;if(!d){location.hash='';return}
   const ungenutzt=S.zwecke.filter(z=>!S.dosen.some(x=>x.zweck==z));
   $('#m').innerHTML=`<h1>${esc(d.name)}</h1><p class="leise">${d.stumm?'Antwortet nicht. Steckt sie und hat sie Empfang?':d.an?'Eingeschaltet':'Ausgeschaltet'}</p>
@@ -217,11 +231,11 @@ async function geraete(_,da){Z=await api('zustand');const G=await api('geraete')
   $('#m').innerHTML=`<h1>Geräte</h1>${warnungen()}<p class="leise">${G.length} angelernt. Neue Geräte lernst du in der <a href="/" target="_blank" rel="noopener" style="color:var(--petrol)">CCU-Oberfläche</a> an.</p>
   ${G.map((g,i)=>`<details data-g="${i}"><summary>${esc(g.name)} <span class="leise klein">${esc(g.typ)}</span></summary><div></div></details>`).join('')}
   <h2>Lampen</h2><p class="leise">Heim steuert Lampen von Govee und Yeelight. Schalte in deren App im Gerät unter Einstellungen „LAN-Steuerung“ ein. Fehlt der Schalter, kann das Modell es nicht. Gefundene Lampen stehen dann auf der Seite Räume.</p><button id="gs">Lampen suchen</button>
-  <h2>Steckdosen</h2><div id="sd"></div>
+  <h2>Zigbee</h2><div id="sd"></div>
   <h2>Raum anlegen</h2><form id="nr" class="reihe"><input id="nn" placeholder="z. B. Bad" aria-label="Name des neuen Raums" maxlength="80" required style="flex:1;width:auto"><button>Anlegen</button></form>`;
-  let vorher=null;const sd=async()=>{let S;try{S=await api('steckdosen')}catch{return}if(!da())return;vorher??=S.dosen.map(d=>d.id);const neu=S.dosen.filter(d=>!vorher.includes(d.id));
-    $('#sd').innerHTML=(neu.length?neu.map(d=>`<div class="entwurf"><h2>Gefunden</h2><p>Eine neue Steckdose ist angelernt.</p><a href="#steckdose/${encodeURIComponent(d.id)}" style="color:var(--petrol)">Benennen und zuordnen</a></div>`).join(''):'')+(S.fehler?`<div class="warn">${esc(S.fehler)}</div>`:'')+
-    (S.anlernen?`<div class="entwurf" role="status"><h2>Bereit zum Anlernen</h2><p>Setze die eingesteckte Steckdose jetzt zurück: Halte ihre Taste etwa 10 Sekunden gedrückt, bis es klickt. Klappt das nicht, schalte ihren Strom fünfmal für je fünf Sekunden aus und ein. Noch ${Math.ceil(S.anlernen/60)} Min. offen.</p><button id="sb">Fertig</button></div>`:`<p class="leise">Heim schaltet Zigbee-Steckdosen über den USB-Stick der CCU3. ${S.dosen.length?S.dosen.length+' angelernt. ':''}Melde eine Steckdose vorher in ihrer alten App oder bei Alexa ab.</p><button id="sb">Steckdose anlernen</button>`);
+  let vorher=null;const sd=async()=>{let S,F;try{[S,F]=await Promise.all([api('steckdosen'),api('sensoren').then(x=>x.sensoren)])}catch{return}if(!da())return;const alle=[...S.dosen.map(d=>({...d,art:'steckdose'})),...F.map(d=>({...d,art:'sensor'}))];vorher??=alle.map(d=>d.id);const neu=alle.filter(d=>!vorher.includes(d.id));
+    $('#sd').innerHTML=(neu.length?neu.map(d=>`<div class="entwurf"><h2>Gefunden</h2><p>${d.art=='sensor'?'Ein neuer Sensor oder Taster':'Eine neue Steckdose'} ist angelernt.</p><a href="#${d.art}/${encodeURIComponent(d.id)}" style="color:var(--petrol)">${d.art=='sensor'?'Benennen':'Benennen und zuordnen'}</a></div>`).join(''):'')+(S.fehler?`<div class="warn">${esc(S.fehler)}</div>`:'')+
+    (S.anlernen?`<div class="entwurf" role="status"><h2>Bereit zum Anlernen</h2><p>Setze das Gerät jetzt zurück. Steckdose: Taste etwa 10 Sekunden halten, bis es klickt, oder den Strom fünfmal für je fünf Sekunden aus- und einschalten. Sensor oder Taster: kleinen Knopf etwa 5 Sekunden halten, bis ein Licht blinkt. Noch ${Math.ceil(S.anlernen/60)} Min. offen.</p><button id="sb">Fertig</button></div>`:`<p class="leise">Steckdosen, Sensoren und Taster laufen über den USB-Stick der CCU3. War ein Gerät woanders angelernt, etwa bei Alexa, melde es dort vorher ab.</p>${alle.map(d=>`<a class="zeile" href="#${d.art}/${encodeURIComponent(d.id)}"><span>${esc(d.zweck||d.name)}</span><span class="leise klein">${d.art=='sensor'?alter(d.zuletzt):d.stumm?'antwortet nicht':'Steckdose'}</span></a>`).join('')}<button id="sb" style="margin-top:14px">Zigbee-Gerät anlernen</button>`);
     $('#sb').onclick=async()=>{if(await tu(()=>api('steckdosen-anlernen',{an:!S.anlernen})))sd()}};
   sd();takt=setInterval(()=>{if(!document.hidden)sd()},3000);
   $('#gs').onclick=async e=>{e.target.disabled=true;toast('Suche läuft …');const v=await tu(()=>api('licht-suchen',{}));e.target.disabled=false;if(v)toast(v.gefunden?v.gefunden+(v.gefunden==1?' Lampe bekannt':' Lampen bekannt'):'Keine Lampe hat geantwortet. Ist die LAN-Steuerung an?')};
@@ -273,6 +287,8 @@ var r = raum("Bad");  r.ist  r.soll  r.ventil  r.feuchte  r.fensterOffen
 r.setze(22, 60);  r.zeitplan();                                22 Grad für 60 Minuten
 abwesend()  abwesend(true)                                     Abwesenheit
 var l = licht("kueche-led");  l.istAn  l.helligkeit
+wennSensor("Balkon", "temperatur", function (neu, alt) {});     Zigbee-Sensor oder "taste" meldet sich
+sensor("Balkon")                                               .temperatur .feuchte .offen .bewegung .alter
 steckdose("Weihnachtsbaum").an()  .aus()  .istAn                gilt für das, was daran hängt
 l.an();  l.aus();  l.hell(50);  l.farbe("#ff8800");  l.weiss(2700);
 sonne()                                                        aufgang, untergang, dunkel

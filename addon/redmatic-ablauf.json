@@ -1,0 +1,7 @@
+{"label": "Heim", "disabled": false,
+ "info": "Leitet die Meldungen des Zigbee-Sticks an Heim weiter. Bitte nicht ändern.",
+ "nodes": [
+  {"id": "e1", "type": "zigbee-event", "shepherd": "STICK", "name": "Alle Meldungen", "device": "", "events": ["attributeReport", "command"], "topic": "${ieeeAddr}", "payload": "json", "x": 140, "y": 80, "wires": [["e2"]]},
+  {"id": "e2", "type": "function", "name": "Für Heim", "func": "return {payload: {type: msg.type, ieeeAddr: msg.ieeeAddr, name: msg.name, cluster: String(msg.cluster), data: msg.data, linkquality: msg.linkquality}};", "outputs": 1, "noerr": 0, "initialize": "", "finalize": "", "x": 330, "y": 80, "wires": [["e3"]]},
+  {"id": "e3", "type": "http request", "name": "An Heim", "method": "POST", "ret": "txt", "paytoqs": "ignore", "url": "http://127.0.0.1:2181/zigbee", "tls": "", "persist": false, "proxy": "", "authType": "", "x": 510, "y": 80, "wires": [[]]}
+ ]}

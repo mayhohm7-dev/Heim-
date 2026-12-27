@@ -280,6 +280,7 @@ func TestWeb(t *testing.T) {
 	a.z.govee = neuesGovee(a.z)
 	a.z.regelbau = neuerRegelbau(a.z)
 	a.z.zigbee = neuesZigbee(a.z)
+	a.z.sensoren = neueSensoren(a.z)
 	s := httptest.NewServer(neuesWeb(a.z, &Logbuch{}).handler())
 	defer s.Close()
 	var keks *http.Cookie
@@ -981,5 +982,91 @@ func TestSteckdosen(t *testing.T) {
 	}
 	if n := neuesZigbee(a.z); len(n.liste()) != 2 || len(n.st.Zwecke) != 1 {
 		t.Error("nicht gespeichert")
+	}
+}
+
+func TestSensoren(t *testing.T) {
+	a := bauen(t)
+	a.z.netz, a.z.govee, a.z.skripte = neuesNetz(a.z), neuesGovee(a.z), &Skripte{z: a.z}
+	s := neueSensoren(a.z)
+	a.z.sensoren, a.z.zigbee = s, neuesZigbee(a.z)
+	red := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/flows" {
+			fmt.Fprint(w, `[{"id":"stick","type":"zigbee-shepherd"}]`)
+			return
+		}
+		fmt.Fprint(w, `[{"ieeeAddr":"0xa","type":"EndDevice","modelID":"lumi.weather","interviewCompleted":true,"lastSeen":1744291833139,"meta":{"name":"Sensor.Temperatur.Balkon"},"endpoints":[{"ID":1,"clusters":{"msTemperatureMeasurement":{"attributes":{"measuredValue":-10000}},"msRelativeHumidity":{"attributes":{"measuredValue":5838}},"msPressureMeasurement":{"attributes":{"measuredValue":1003,"scale":-1,"scaledValue":10032}}}}]},
+{"ieeeAddr":"0xb","type":"EndDevice","modelID":"SNZB-01P","interviewCompleted":true,"meta":{},"endpoints":[]},
+{"ieeeAddr":"0xc","type":"EndDevice","modelID":"SNZB-03P","interviewCompleted":true,"meta":{"name":"Flur"},"endpoints":[{"ID":1,"clusters":{"ssIasZone":{"attributes":{"zoneType":13}}}}]},
+{"ieeeAddr":"0xd","type":"EndDevice","modelID":"lumi.sensor_magnet.aq2","interviewCompleted":true,"meta":{"name":"Fenster"},"endpoints":[]},
+{"ieeeAddr":"0xe","type":"EndDevice","interviewCompleted":false,"meta":{},"endpoints":[]}]`)
+	}))
+	defer red.Close()
+	a.z.zigbee.url = red.URL + "/"
+	schick := func(ieee, art, cluster, daten string) {
+		r := httptest.NewRequest("POST", "/zigbee", strings.NewReader(fmt.Sprintf(`{"type":"%s","ieeeAddr":"%s","cluster":"%s","data":%s,"linkquality":80}`, art, ieee, cluster, daten)))
+		w := httptest.NewRecorder()
+		s.empfang(w, r)
+		if w.Code != 204 {
+			t.Fatal(w.Code)
+		}
+	}
+	schick("0xa", "attributeReport", "msTemperatureMeasurement", `{"measuredValue":-230}`) // unbekannt: Heim fragt nach
+	x := s.finde("temperatur balkon")
+	if x == nil || x.Werte["temperatur"] != -2.3 || x.Werte["feuchte"] != 58.0 || x.Werte["druck"] != 1003.0 || len(s.liste()) != 4 {
+		t.Fatal(s.liste())
+	}
+	schick("0xa", "attributeReport", "msTemperatureMeasurement", `{"measuredValue":-10000}`)
+	schick("0xa", "attributeReport", "genBasic", `{"65281":{"1":2905,"4":5032}}`)
+	if x = s.finde("0xa"); x.Werte["temperatur"] != -2.3 || x.Werte["batterie"] != 45.0 {
+		t.Error(x.Werte)
+	}
+	os.MkdirAll(filepath.Join(a.z.verz, "automationen"), 0o755)
+	os.WriteFile(filepath.Join(a.z.verz, "automationen", "y.js"), []byte(`var kalt=false;
+wennSensor("Temperatur Balkon","temperatur",function(n){ if(n<0&&!kalt){kalt=true;log("frost "+n)} if(n>1)kalt=false });
+wennSensor("Neuer Sensor 0xb","taste",function(t){log("taste "+t)});
+wennSensor("Flur","bewegung",function(n,a){log("bewegung "+n+" "+a)});
+wennSensor("Fenster","offen",function(n){log("offen "+n+" "+sensor("Fenster").offen)});`), 0o644)
+	a.z.skripte.neuStarten()
+	time.Sleep(200 * time.Millisecond)
+	schick("0xa", "attributeReport", "msTemperatureMeasurement", `{"measuredValue":-300}`)
+	schick("0xa", "attributeReport", "msTemperatureMeasurement", `{"measuredValue":-310}`)
+	schick("0xb", "commandToggle", "genOnOff", `{}`)
+	schick("0xb", "commandOff", "genOnOff", `[]`)
+	schick("0xc", "commandStatusChangeNotification", "ssIasZone", `{"zonestatus":1}`)
+	schick("0xd", "attributeReport", "genOnOff", `{"onOff":1}`)
+	time.Sleep(200 * time.Millisecond)
+	var k *Skript
+	for _, y := range a.z.skripte.liste() {
+		if y.Name == "y" {
+			k = y
+		}
+	}
+	k.mu.Lock()
+	l := []string{k.fehler}
+	for _, z := range k.log {
+		l = append(l, z[9:])
+	}
+	k.mu.Unlock()
+	if g := strings.Join(l, "|"); g != "|frost -3|taste einfach|taste lang|bewegung true null|offen true true" {
+		t.Error(g)
+	}
+	for code, ok := range map[string]bool{
+		`wennSensor("Temperatur Balkon","temperatur",function(n){if(n<0)melde("Frost")})`:   true,
+		`wennSensor("Neuer Sensor 0xb","taste",function(t){if(t==="doppelt")gibtsnicht()})`: false,
+		`wennSensor("Temperatur Balkon","offen",function(){})`:                              false,
+		`wennSensor("Keller","temperatur",function(){})`:                                    false,
+	} {
+		if err := a.z.skripte.probiere(code); (err == nil) != ok {
+			t.Errorf("%s: %v", code, err)
+		}
+	}
+	if !strings.Contains(neuerRegelbau(a.z).bestand(), "Temperatur Balkon") {
+		t.Error("Bestand ohne Sensoren")
+	}
+	w := httptest.NewRecorder()
+	s.empfang(w, httptest.NewRequest("POST", "/zigbee", strings.NewReader("quatsch")))
+	if w.Code != 400 {
+		t.Error("Unsinn angenommen")
 	}
 }
